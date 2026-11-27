@@ -10,7 +10,7 @@ from freeshape.document import Document
 from freeshape.sketch import ORIGIN, Sketch
 from lib_gab import Tool, ToolError
 
-from . import assemblies, drawings, files
+from . import assemblies, drawings, files, sheets
 
 
 def _schema(**properties):
@@ -171,6 +171,29 @@ def _extrusion(doc, sketch_id, depth):
     feature_id = _add_feature(doc, "extrude", regions=[F.region_ref(doc.state, sketch_id, sketch.regions[0])],
                               depth=depth, op="new")
     return {"feature_id": feature_id}
+
+
+def _add_sheet_base(doc, sketch_id, thickness_mm, radius_mm, k_factor):
+    if not (_positive_mm(thickness_mm) and _positive_mm(radius_mm)
+            and type(k_factor) in (int, float) and 0 < k_factor <= 1):
+        raise ToolError("Provide a positive thickness and radius in mm and a K-factor between 0 and 1.")
+    sketch = doc.state.sketches.get(sketch_id) if isinstance(sketch_id, str) else None
+    if sketch is None or len(sketch.regions) != 1:
+        raise ToolError("Select an active sketch with one closed region.")
+    existing = set(doc.state.sheet)
+    feature_id = _add_feature(doc, "sm_base", regions=[F.region_ref(doc.state, sketch_id, sketch.regions[0])],
+                              thickness=thickness_mm, radius=radius_mm, k=k_factor)
+    part_id, = set(doc.state.sheet) - existing
+    return {"feature_id": feature_id, **sheets.describe(doc, part_id)}
+
+
+def _add_sheet_flange(doc, part_id, edge_id, length_mm, angle_degrees):
+    if (not _positive_mm(length_mm) or type(angle_degrees) not in (int, float)
+            or not 0 < angle_degrees < 180):
+        raise ToolError("Provide a positive length in mm and an angle between 0 and 180 degrees.")
+    edge = sheets.flange_reference(doc, part_id, edge_id)
+    feature_id = _add_feature(doc, "sm_flange", edges=[edge], length=length_mm, angle=angle_degrees)
+    return {"feature_id": feature_id, **sheets.describe(doc, part_id)}
 
 
 def _import_step(doc, filename):
@@ -335,4 +358,37 @@ def register_tools(server, window, dispatch):
         server, window, dispatch, "drawing/export_dxf",
         "Export the exact geometry and dimensions of the drawing to a new DXF.",
         drawings.write_dxf, select=drawings.active, filename={"type": "string"}, revision={"type": "string"},
+    )
+
+    _register_document_tool(
+        server, window, dispatch, "sheet/add_base",
+        "Create a sheet metal base from a sketch with one closed region.",
+        _add_sheet_base, sketch_id={"type": "string"}, thickness_mm={"type": "number", "exclusiveMinimum": 0},
+        radius_mm={"type": "number", "exclusiveMinimum": 0},
+        k_factor={"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+    )
+    _register_document_tool(
+        server, window, dispatch, "sheet/list_edges",
+        "List straight boundary edges of sheet panels by ID and endpoints.",
+        sheets.list_edges, part_id={"type": "string"},
+    )
+    _register_document_tool(
+        server, window, dispatch, "sheet/add_flange",
+        "Add a flange to a listed sheet edge.",
+        _add_sheet_flange, part_id={"type": "string"}, edge_id={"type": "string"},
+        length_mm={"type": "number", "exclusiveMinimum": 0},
+        angle_degrees={"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 180},
+    )
+    _register_document_tool(
+        server, window, dispatch, "sheet/export_flat",
+        "Export the flattened sheet with cut geometry and bend lines to a new DXF.",
+        sheets.export_flat, part_id={"type": "string"}, filename={"type": "string"},
+    )
+    _register_document_tool(
+        server, window, dispatch, "sheet/nest",
+        "Lay out copies of a flattened sheet on stock and export a new DXF.",
+        sheets.nest, part_id={"type": "string"}, quantity={"type": "integer", "minimum": 1, "maximum": 100},
+        width_mm={"type": "number", "exclusiveMinimum": 0}, height_mm={"type": "number", "exclusiveMinimum": 0},
+        spacing_mm={"type": "number", "minimum": 0}, margin_mm={"type": "number", "minimum": 0},
+        filename={"type": "string"},
     )

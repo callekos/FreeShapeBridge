@@ -1,6 +1,7 @@
 """Exercise the production app and GABS MCP client in isolated directories."""
 
 import json
+from math import pi
 import os
 from pathlib import Path
 from queue import Queue
@@ -194,6 +195,61 @@ def test_gabs_launch_and_edit(tmp_path):
                            sketch_id=rectangle["feature_id"], depth="#bridge_depth")
             solid = next(part for part in created["parts"] if part["id"] not in
                          {existing["id"] for existing in undone["parts"]})
+            sheet_sketch = tool("freeshape_sketch_add_rectangle", document_id=document_id,
+                                plane="Top", width_mm=80, height_mm=50)
+            sheet = tool("freeshape_sheet_add_base", document_id=document_id,
+                         sketch_id=sheet_sketch["feature_id"], thickness_mm=1.5, radius_mm=1.5, k_factor=0.44)
+            sheet_id = sheet["part_id"]
+            cut_edges = tool("freeshape_sheet_list_edges", document_id=document_id, part_id=sheet_id)
+            edge = next(edge for edge in cut_edges["edges"]
+                        if all(point[1:] == pytest.approx([0, 1.5]) for point in edge["endpoints_mm"]))
+            bent = tool("freeshape_sheet_add_flange", document_id=document_id, part_id=sheet_id,
+                        edge_id=edge["edge_id"], length_mm=20, angle_degrees=90)
+            assert bent["bend_count"] == 1
+            assert bent["bounds_mm"][1][2] == pytest.approx(20, abs=1e-6)
+            flat = tool("freeshape_sheet_export_flat", document_id=document_id, part_id=sheet_id,
+                        filename="flat.dxf")
+            assert flat["bend_count"] == 1 and flat["face_count"] == 1
+            allowance = pi / 2 * (1.5 + 0.44 * 1.5)
+            flat_width = 50 + allowance + (20 - 1.5 - 1.5)
+            assert flat["flat_area_mm2"] == pytest.approx(80 * flat_width)
+            import ezdxf
+
+            flat_file = ezdxf.readfile(tmp_path / "flat.dxf")
+            assert flat_file.units == ezdxf.units.MM
+            flat_entities = flat_file.modelspace()
+            [bend] = flat_entities.query('LINE[layer=="BEND"]')
+            assert (bend.dxf.end - bend.dxf.start).magnitude == pytest.approx(80, abs=1e-6)
+            cut = flat_entities.query('LINE[layer=="CUT"]')
+            assert len(cut) >= 4
+            points = [point for line in cut for point in (line.dxf.start, line.dxf.end)]
+            assert max(p.x for p in points) - min(p.x for p in points) == pytest.approx(80)
+            assert max(p.y for p in points) - min(p.y for p in points) == pytest.approx(flat_width)
+            assert bend.dxf.start.y == pytest.approx(-allowance / 2)
+            assert bend.dxf.end.y == pytest.approx(-allowance / 2)
+            assert any("UP 90° R1.5" in note.dxf.text for note in flat_entities.query('TEXT[layer=="NOTES"]'))
+            layout = tool("freeshape_sheet_nest", document_id=document_id, part_id=sheet_id,
+                          quantity=2, width_mm=200, height_mm=100, spacing_mm=5, margin_mm=5,
+                          filename="layout.dxf")
+            assert layout["sheet_count"] == 1 and layout["placement_count"] == 2
+            nest_entities = ezdxf.readfile(tmp_path / "layout.dxf").modelspace()
+            assert len(nest_entities.query('LINE[layer=="BEND"]')) == 2
+            placed_cut = nest_entities.query('LINE[layer=="CUT"]')
+            assert all(5 - 1e-6 <= point.x <= 195 + 1e-6 and 5 - 1e-6 <= point.y <= 95 + 1e-6
+                       for line in placed_cut for point in (line.dxf.start, line.dxf.end))
+            assert len(nest_entities.query('LWPOLYLINE[layer=="SHEET"]')) == 1
+            x0, x1, x2, x3 = sorted({round(point.x, 6) for line in placed_cut
+                                     for point in (line.dxf.start, line.dxf.end)})
+            assert x2 - x1 >= 5 - 1e-6
+            assert x1 - x0 == pytest.approx(x3 - x2)
+            rejected = rpc("tools/call", {
+                "name": "freeshape_sheet_nest",
+                "arguments": {"document_id": document_id, "part_id": sheet_id, "quantity": 2,
+                              "width_mm": 30, "height_mm": 30, "spacing_mm": 5,
+                              "margin_mm": 5, "filename": "too-small.dxf"},
+            })
+            assert rejected["isError"], rejected
+            assert not (tmp_path / "too-small.dxf").exists()
             drawing = tool("freeshape_drawing_create", filename="bracket.fshape", part_id=solid["id"])
             drawing_id = drawing["document_id"]
             view = tool("freeshape_drawing_add_base_view", document_id=drawing_id, orientation="Top",

@@ -70,6 +70,18 @@ each operation.
 `drawing/export_dxf` writes a new DXF with exact view geometry and editable
 dimensions. It refuses missing model geometry and lost dimension endpoints.
 
+## Sheet metal
+
+Use `sheet/add_base` with a sketch that has one closed region. Specify
+thickness, bend radius, and K-factor. `sheet/list_edges` returns IDs and
+coordinates for straight panel edges. Pass a current edge ID to
+`sheet/add_flange` with a flange length and angle.
+
+`sheet/export_flat` writes the cut outline and bend lines to a new DXF.
+`sheet/nest` places copies of one connected flat pattern on rectangular
+stock using FreeShape's bounding-box nesting. Specify the stock size,
+spacing, and margin. The DXF includes stock outlines, cuts, and bends.
+
 ## Development
 
 Add tools in `src/freeshape_bridge/tools.py`. Dispatch all document access
