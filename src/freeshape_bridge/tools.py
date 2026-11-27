@@ -10,7 +10,7 @@ from freeshape.document import Document
 from freeshape.sketch import ORIGIN, Sketch
 from lib_gab import Tool, ToolError
 
-from . import assemblies, drawings, files, geometry, plugin_features, polygons, project_script, sheets, studios
+from . import assemblies, drawings, files, geometry, plugin_features, polygons, project_script, sheets, studios, versions
 
 
 def _schema(**properties):
@@ -33,6 +33,7 @@ def _inspect(window):
         "dirty": doc.dirty,
         "configuration": doc.active_config(),
         "configurations": doc.config_names(),
+        "rollback_index": doc.rollback,
         "features": [
             {"id": feature["id"], "name": feature["name"], "type": feature["type"],
              "suppressed": feature.get("suppressed", False),
@@ -580,4 +581,22 @@ def register_tools(server, window, dispatch):
         "Change an angle dimension, solve its sketch, and rebuild dependent features.",
         set_sketch_angle, describe=_inspect, sketch_id={"type": "string"},
         constraint_id={"type": "string"}, angle_degrees={"type": "number"},
+    )
+
+    _register_document_tool(
+        server, window, dispatch, "history/list",
+        "List saved and named versions of the active Part Studio.",
+        versions.list_versions,
+    )
+    _register_document_tool(
+        server, window, dispatch, "history/create",
+        "Create a named version of the active Part Studio.",
+        versions.create, name={"type": "string"}, note={"type": "string"},
+    )
+    _register_document_tool(
+        server, window, dispatch, "history/restore",
+        "Restore a version of the active Part Studio as an undoable edit.",
+        lambda doc, version_id: versions.restore(
+            doc, version_id, pinned_configurations=studios.pinned_configurations(window, doc.uid)),
+        describe=_inspect, version_id={"type": "string"},
     )

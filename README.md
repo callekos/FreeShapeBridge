@@ -62,6 +62,14 @@ Part Studio. The link stays on that configuration when the source tab
 switches rows. Save both studios to keep the link and its geometry fallback
 on disk.
 
+## Version history
+
+Use `history/create` to name the current Part Studio version and
+`history/list` to find a version ID. `history/restore` checks that the
+version rebuilds before applying it as an undoable edit. If the current
+model differs from the latest version, the bridge records it before
+restoring.
+
 ## Save and exchange files
 
 Set `FREESHAPE_BRIDGE_DIRECTORY` to an existing absolute directory in the

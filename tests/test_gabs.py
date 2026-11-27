@@ -610,6 +610,9 @@ def _verify_phone_stand(tool, rpc, tmp_path):
     rounded = tool("freeshape_feature_add_fillet", document_id=doc_id, part_id=part["id"],
                    edge_ids=[edge["edge_id"]], radius_mm=2)
     assert not rounded["errors"]
+    checkpoint = tool("freeshape_history_create", document_id=doc_id,
+                      name="Phone stand at 65 degrees", note="Before changing the backrest")
+    assert not checkpoint["auto"]
 
     changed = tool("freeshape_sketch_set_angle", document_id=doc_id, sketch_id=sketch["feature_id"],
                    constraint_id=dimension_id, angle_degrees=55)
@@ -634,5 +637,20 @@ def _verify_phone_stand(tool, rpc, tmp_path):
     [saved_angle] = [constraint for constraint in saved.feature(sketch["feature_id"])["params"]["sketch"][
         "constraints"] if constraint["id"] == dimension_id]
     assert saved_angle["value"] == 55
+    versions = tool("freeshape_history_list", document_id=doc_id)
+    assert checkpoint in versions["versions"]
+    assert any(version["auto"] for version in versions["versions"])
+    restored = tool("freeshape_history_restore", document_id=doc_id, version_id=checkpoint["id"])
+    assert not restored["errors"] and restored["parts"] == rounded["parts"]
+    undone_restore = tool("freeshape_document_undo", document_id=doc_id)
+    assert undone_restore["parts"] == changed["parts"]
     undone = tool("freeshape_document_undo", document_id=doc_id)
     assert undone["parts"] == rounded["parts"]
+    latest = versions["versions"][-1]
+    assert latest["auto"]
+    resumed = tool("freeshape_history_restore", document_id=doc_id, version_id=latest["id"])
+    assert resumed["parts"] == changed["parts"]
+    protective = tool("freeshape_history_list", document_id=doc_id)["versions"][-1]
+    assert protective["name"] == f"Before restoring {latest['name']}"
+    returned = tool("freeshape_history_restore", document_id=doc_id, version_id=protective["id"])
+    assert returned["parts"] == rounded["parts"]

@@ -34,7 +34,7 @@ def _check_build(doc, configuration, existing_errors):
             raise ToolError(f"{configuration} / {feature_id}: {error}")
 
 
-def _pinned_configurations(window, uid):
+def pinned_configurations(window, uid):
     for document in window.docs.values():
         sources = []
         if document.kind == "studio":
@@ -73,7 +73,7 @@ def set_table(window, doc, rows, active):
     order = [row["name"] for row in rows]
     if active not in order:
         raise ToolError("Select an active configuration from the supplied rows.")
-    dropped = set(_pinned_configurations(window, doc.uid)) - names
+    dropped = set(pinned_configurations(window, doc.uid)) - names
     if dropped:
         raise ToolError(f"Open linked documents still use: {', '.join(sorted(dropped))}.")
     active_index = order.index(active)
