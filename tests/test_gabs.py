@@ -28,7 +28,15 @@ def test_gabs_launch_and_edit(tmp_path):
         "import sys\n"
         "from PySide6 import QtCore\n"
         "from PySide6.QtCore import QSettings\n"
+        "from PySide6.QtWidgets import QApplication\n"
         "from freeshape.__main__ import main\n"
+        "from freeshape.ui.mainwindow import MainWindow\n"
+        "open_any = MainWindow.open_any\n"
+        "def open_startup_document(window, path):\n"
+        "    QApplication.processEvents()\n"
+        "    assert getattr(window, '_freeshape_gabs_bridge', None) is None\n"
+        "    return open_any(window, path)\n"
+        "MainWindow.open_any = open_startup_document\n"
         "settings = sys.argv.pop(1)\n"
         "QtCore.QSettings = lambda *_: QSettings(settings, QSettings.Format.IniFormat)\n"
         "main()\n"
@@ -85,7 +93,7 @@ def test_gabs_launch_and_edit(tmp_path):
                     assert "error" not in response, response
                     return response["result"]
 
-        def tool(name, **kwargs):
+        def tool(name, /, **kwargs):
             result = rpc("tools/call", {"name": name, "arguments": kwargs})
             assert not result.get("isError"), result
             return result.get("structuredContent") or json.loads(result["content"][0]["text"])
@@ -103,6 +111,29 @@ def test_gabs_launch_and_edit(tmp_path):
                            feature_id="F2", depth_mm=36)
             assert not updated["errors"]
             assert next(f for f in updated["features"] if f["id"] == "F2")["depth_mm"] == 36
+            document_id = view["document_id"]
+            rectangle = tool("freeshape_sketch_add_rectangle", document_id=document_id,
+                             plane="Top", width_mm=20, height_mm=10)
+            assert rectangle["degrees_of_freedom"] == 0
+            assert rectangle["regions"][0]["area_mm2"] == pytest.approx(200)
+            variable = tool("freeshape_feature_add_variable", document_id=document_id,
+                 name="bridge_depth", expression="8 mm")
+            extrusion = tool("freeshape_feature_add_extrusion", document_id=document_id,
+                             sketch_id=rectangle["feature_id"], depth="#bridge_depth")
+            assert not extrusion["errors"]
+            new_part = next(part for part in extrusion["parts"]
+                            if part["id"] not in {part["id"] for part in updated["parts"]})
+            assert new_part["volume_mm3"] == pytest.approx(1600)
+            resized = tool("freeshape_feature_set_variable", document_id=document_id,
+                           feature_id=variable["feature_id"], expression="16 mm")
+            assert not resized["errors"]
+            assert next(part for part in resized["parts"] if part["id"] == new_part["id"])[
+                "volume_mm3"] == pytest.approx(3200)
+            reverted = tool("freeshape_document_undo", document_id=document_id)
+            assert next(part for part in reverted["parts"] if part["id"] == new_part["id"])[
+                "volume_mm3"] == pytest.approx(1600)
+            undone = tool("freeshape_document_undo", document_id=document_id)
+            assert {part["id"] for part in undone["parts"]} == {part["id"] for part in updated["parts"]}
             assert settings.is_file(), "FreeShape settings escaped isolation"
         finally:
             try:

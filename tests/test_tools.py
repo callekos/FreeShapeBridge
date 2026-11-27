@@ -58,3 +58,20 @@ def test_depth_edit_preserves_expression(studio):
     with pytest.raises(ToolError, match="expression"):
         _set_extrusion_depth(window, args)
     assert _inspect(window) == before
+
+
+def test_variable_edit_that_breaks_extrusion_leaves_model_and_undo_intact(studio):
+    from freeshape_bridge.tools import _extrusion, _rectangle, _set_variable, _variable
+
+    window, _ = studio
+    doc = window.doc
+    rectangle = _rectangle(doc, "Top", 20, 10)
+    variable = _variable(doc, "test_depth", "8 mm")
+    extrusion = _extrusion(doc, rectangle["feature_id"], "#test_depth")
+    before = _inspect(window)
+    with pytest.raises(ToolError, match=extrusion["feature_id"]):
+        _set_variable(doc, variable["feature_id"], "0 mm")
+    assert _inspect(window) == before
+    doc.undo()
+    assert doc.feature(extrusion["feature_id"]) is None
+    assert doc.state.vars["test_depth"] == pytest.approx(8)

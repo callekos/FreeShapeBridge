@@ -1,9 +1,9 @@
 # FreeShapeBridge
 
-FreeShapeBridge exposes the active Part Studio to GABS. It can inspect the
-document and set the depth of a blind or symmetric extrusion. Edits use FreeShape's
-normal rebuild and undo. A rebuild error appears in the returned document
-state, and Undo removes the edit.
+FreeShapeBridge exposes the active Part Studio to GABS. It can inspect features
+and part volumes, create constrained rectangle sketches, and build a solid
+from a sketch with one closed region. Set extrusion depth directly or drive it
+with a named FreeShape variable. Edits use FreeShape's rebuild and undo.
 
 ## Install from sibling checkouts
 
@@ -24,8 +24,12 @@ Plugins > Start GABS bridge**, then connect through GABS. Use **Stop GABS
 bridge** to close the endpoint.
 
 Call `document/inspect` to get the document and feature IDs. Pass those IDs
-and `depth_mm` to `feature/set_extrusion_depth`. Save from FreeShape when
-you want the edit on disk.
+and `depth_mm` to `feature/set_extrusion_depth` to edit a fixed depth. For a
+variable-driven extrusion, create a variable with `feature/add_variable`,
+then pass an expression such as `#depth` to `feature/add_extrusion`. Change
+the variable with `feature/set_variable` to rebuild the dependent geometry.
+`document/undo` undoes the latest edit in the active Part Studio, including
+edits made in the desktop UI. Save from FreeShape to write the edit to disk.
 
 Add tools in `src/freeshape_bridge/tools.py`. Dispatch all document access
 through the Qt main thread. Run `./scripts/check` with uv and the sibling

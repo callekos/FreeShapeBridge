@@ -4,7 +4,7 @@ from concurrent.futures import Future, TimeoutError
 import logging
 import os
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import QApplication
 
 import freeshape
@@ -95,21 +95,40 @@ def stop(ctx):
     window.status.showMessage("The GABS bridge is stopped.", 6000)
 
 
-def _autostart():
-    from freeshape.ui.mainwindow import MainWindow
-
-    windows = [window for window in QApplication.topLevelWidgets()
-               if isinstance(window, MainWindow)]
-    if len(windows) != 1:
-        _LOG.error("FreeShape bridge needs one main window. Start it from the Plugins menu.")
-        return
-    window = windows[0]
+def _autostart(window):
     if getattr(window, "_freeshape_gabs_bridge", None) is not None:
         return
     try:
         window._freeshape_gabs_bridge = Bridge(window)
     except (KeyError, ValueError, OSError):
         _LOG.exception("Could not start the FreeShape bridge")
+
+
+class StartOnShow(QObject):
+    def eventFilter(self, target, event):
+        if event.type() == QEvent.Type.Show:
+            from freeshape.ui.mainwindow import MainWindow
+
+            if isinstance(target, MainWindow):
+                self.parent().removeEventFilter(self)
+                QTimer.singleShot(0, target, lambda: _autostart(target))
+                self.deleteLater()
+        return False
+
+
+def _schedule_start():
+    from freeshape.ui.mainwindow import MainWindow
+
+    app = QApplication.instance()
+    windows = [window for window in app.topLevelWidgets()
+               if isinstance(window, MainWindow) and window.isVisible()]
+    if len(windows) == 1:
+        window = windows[0]
+        QTimer.singleShot(0, window, lambda: _autostart(window))
+    elif not windows:
+        app.installEventFilter(StartOnShow(app))
+    else:
+        _LOG.error("FreeShape bridge needs one main window. Start it from the Plugins menu.")
 
 
 def register(api):
@@ -119,4 +138,4 @@ def register(api):
     if (os.environ.get("FREESHAPE_GABS_AUTOSTART") == "1"
             and os.environ.get("GABP_SERVER_PORT") and os.environ.get("GABP_TOKEN")
             and QApplication.instance() is not None):
-        QTimer.singleShot(0, _autostart)
+        _schedule_start()

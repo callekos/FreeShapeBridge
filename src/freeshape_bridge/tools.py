@@ -5,7 +5,9 @@ from math import isfinite
 
 from PySide6.QtWidgets import QApplication
 
+from freeshape import features as F, kernel as K
 from freeshape.document import Document
+from freeshape.sketch import ORIGIN, Sketch
 from lib_gab import Tool, ToolError
 
 
@@ -33,7 +35,8 @@ def _inspect(window):
              "depth_mm": feature["params"].get("depth", 10) if feature["type"] == "extrude" else None}
             for feature in doc.features
         ],
-        "parts": [{"id": part.id, "name": part.name} for part in doc.state.parts.values()],
+        "parts": [{"id": part.id, "name": part.name, "volume_mm3": K.volume(part.shape)}
+                  for part in doc.state.parts.values()],
         "errors": dict(doc.errors),
     }
 
@@ -42,10 +45,7 @@ def _set_extrusion_depth(window, args):
     doc = _document(window)
     if set(args) != {"document_id", "feature_id", "depth_mm"}:
         raise ToolError("Provide document_id, feature_id, and depth_mm.")
-    if doc.uid != args["document_id"]:
-        raise ToolError("The active document changed. Inspect it again.")
-    if window.mode != "idle" or QApplication.activeModalWidget() is not None:
-        raise ToolError("Finish the current FreeShape edit first.")
+    _require_edit(window, doc, args["document_id"])
     depth = args["depth_mm"]
     if type(depth) not in (float, int) or not 0 < depth <= 1e9 or not isfinite(depth):
         raise ToolError("Depth must be greater than zero and at most 1e9 mm.")
@@ -65,6 +65,131 @@ def _set_extrusion_depth(window, args):
     return _inspect(window)
 
 
+def _require_edit(window, doc, document_id):
+    if doc.uid != document_id:
+        raise ToolError("The active document changed. Inspect it again.")
+    if window.mode != "idle" or QApplication.activeModalWidget() is not None:
+        raise ToolError("Finish the current FreeShape edit first.")
+
+
+def _add_feature(doc, kind, **params):
+    feature = doc.make_feature(kind)
+    feature["params"].update(params)
+    index = doc.insert_index()
+    state, error = doc.preview(feature, index)
+    if error:
+        raise ToolError(error)
+    if kind == "sketch" and not state.sketches[feature["id"]].regions:
+        raise ToolError("The sketch did not produce a closed region.")
+    doc.add_feature(feature, index)
+    return feature["id"]
+
+
+def _positive_mm(value):
+    return type(value) in (float, int) and 0 < value <= 1e9 and isfinite(value)
+
+
+def _rectangle(doc, plane, width_mm, height_mm):
+    if plane not in ("Top", "Front", "Right"):
+        raise ToolError("Choose Top, Front, or Right.")
+    if not _positive_mm(width_mm) or not _positive_mm(height_mm):
+        raise ToolError("Width and height must be greater than zero and at most 1e9 mm.")
+    sketch = Sketch()
+    a = sketch.add_point(0, 0)
+    b = sketch.add_point(width_mm, 0)
+    c = sketch.add_point(width_mm, height_mm)
+    d = sketch.add_point(0, height_mm)
+    lines = [sketch.add_line(start, end) for start, end in ((a, b), (b, c), (c, d), (d, a))]
+    for line, direction in zip(lines, ("horizontal", "vertical", "horizontal", "vertical")):
+        sketch.add_constraint(direction, line)
+    sketch.add_constraint("coincident", a, ORIGIN)
+    sketch.add_constraint("distance", lines[0], value=width_mm)
+    sketch.add_constraint("distance", lines[1], value=height_mm)
+    if not sketch.solve() or sketch.status["dof"]:
+        raise ToolError("FreeShape could not fully constrain the rectangle.")
+    feature_id = _add_feature(doc, "sketch", plane={"kind": "std", "name": plane},
+                              sketch=sketch.to_dict())
+    return {"feature_id": feature_id, "degrees_of_freedom": sketch.status["dof"],
+            "regions": [{"area_mm2": K.face_info(region)["area"]}
+                        for region in doc.state.sketches[feature_id].regions]}
+
+
+def _variable(doc, name, expression):
+    if not isinstance(name, str) or not name or not name.replace("_", "a").isalnum() or name[0].isdigit():
+        raise ToolError("Use letters, digits, and underscores for the variable name. Start with a letter or underscore.")
+    if name in doc.state.vars:
+        raise ToolError("This variable already exists.")
+    if not isinstance(expression, str) or not expression.strip():
+        raise ToolError("Provide a value or expression for the variable.")
+    feature_id = _add_feature(doc, "variable", name=name, expr=expression)
+    return {"feature_id": feature_id, "name": name, "value": doc.state.vars[name]}
+
+
+def _set_variable(doc, feature_id, expression):
+    if not isinstance(expression, str) or not expression.strip():
+        raise ToolError("Provide a value or expression for the variable.")
+    index = doc.feature_index(feature_id)
+    if index is None or index >= doc.active_count() or doc.features[index]["type"] != "variable":
+        raise ToolError("Select an active variable feature.")
+    feature = deepcopy(doc.features[index])
+    feature["params"]["expr"] = expression
+    effective = doc._configured(feature, doc._config_row())
+    if effective.get("suppressed") or effective["params"]["expr"] != expression:
+        raise ToolError("The active configuration suppresses or overrides this variable.")
+    features = list(doc.features)
+    features[index] = feature
+    errors = {}
+    doc.compute(features, doc.active_count(), errors)
+    for failed_id, error in errors.items():
+        if failed_id == feature_id or error != doc.errors.get(failed_id):
+            raise ToolError(f"{failed_id}: {error}")
+    doc.replace_feature(feature)
+    name = str(feature["params"]["name"]).strip().lstrip("#")
+    return {"feature_id": feature_id, "value": doc.state.vars[name]}
+
+
+def _extrusion(doc, sketch_id, depth):
+    if not isinstance(sketch_id, str):
+        raise ToolError("Provide a sketch feature ID.")
+    sketch = doc.state.sketches.get(sketch_id)
+    if sketch is None or len(sketch.regions) != 1:
+        raise ToolError("Select an active sketch with one closed region.")
+    if not isinstance(depth, str) and not _positive_mm(depth):
+        raise ToolError("Provide a positive depth in mm or a FreeShape expression.")
+    try:
+        effective = F.prepare({"type": "extrude", "params": {"depth": depth}}, doc.state)["params"]["depth"]
+    except K.KernelError as error:
+        raise ToolError(str(error)) from None
+    if not _positive_mm(effective):
+        raise ToolError("Depth must evaluate to a positive value of at most 1e9 mm.")
+    feature_id = _add_feature(doc, "extrude", regions=[F.region_ref(doc.state, sketch_id, sketch.regions[0])],
+                              depth=depth, op="new")
+    return {"feature_id": feature_id}
+
+
+def _undo(doc):
+    if not doc.can_undo():
+        raise ToolError("This document has no edits to undo.")
+    doc.undo()
+    return {}
+
+
+def _register_edit(server, window, dispatch, tool_name, description, edit, *, inspect=False, **properties):
+    def run(args):
+        if set(args) != {"document_id", *properties}:
+            raise ToolError("Provide exactly the arguments described for this tool.")
+
+        def on_main_thread():
+            doc = _document(window)
+            _require_edit(window, doc, args["document_id"])
+            result = edit(doc, **{key: args[key] for key in properties})
+            return {**_inspect(window), **result} if inspect else result
+
+        return dispatch(on_main_thread)
+
+    server.register_tool(Tool(tool_name, description, _schema(document_id={"type": "string"}, **properties), run))
+
+
 def register_tools(server, window, dispatch):
     def inspect(args):
         if args:
@@ -82,3 +207,20 @@ def register_tools(server, window, dispatch):
                 depth_mm={"type": "number", "exclusiveMinimum": 0, "maximum": 1e9}),
         lambda args: dispatch(lambda: _set_extrusion_depth(window, args)),
     ))
+    _register_edit(server, window, dispatch, "sketch/add_rectangle",
+                   "Create a fully constrained rectangle on a standard plane.", _rectangle,
+                   plane={"enum": ["Top", "Front", "Right"], "type": "string"},
+                   width_mm={"type": "number", "exclusiveMinimum": 0, "maximum": 1e9},
+                   height_mm={"type": "number", "exclusiveMinimum": 0, "maximum": 1e9})
+    _register_edit(server, window, dispatch, "feature/add_variable",
+                   "Create a named FreeShape variable from a value or expression.", _variable,
+                   name={"type": "string"}, expression={"type": "string"})
+    _register_edit(server, window, dispatch, "feature/set_variable",
+                   "Change an existing variable and rebuild the features that depend on it.", _set_variable,
+                   inspect=True, feature_id={"type": "string"}, expression={"type": "string"})
+    _register_edit(server, window, dispatch, "feature/add_extrusion",
+                   "Extrude the single region of a sketch into a new solid. Depth is in mm or a FreeShape expression.",
+                   _extrusion, inspect=True, sketch_id={"type": "string"},
+                   depth={"type": ["number", "string"]})
+    _register_edit(server, window, dispatch, "document/undo",
+                   "Undo the last edit in the active Part Studio.", _undo, inspect=True)
