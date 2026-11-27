@@ -1,0 +1,69 @@
+"""Describe current solid edges and turn selections into native feature references."""
+
+from uuid import uuid4
+
+from freeshape import features as F, kernel as K
+from lib_gab import ToolError
+
+
+def _part(doc, part_id):
+    part = doc.state.parts.get(part_id) if isinstance(part_id, str) else None
+    if part is None:
+        raise ToolError("Select a current part ID.")
+    if part_id in doc.state.sheet:
+        raise ToolError("Use the sheet metal edge tools for sheet metal parts.")
+    return part
+
+
+def list_edges(doc, part_id):
+    part = _part(doc, part_id)
+    if F.is_compound_part(part) or len(K.solids(part.shape)) != 1:
+        raise ToolError("Select a part with a single solid.")
+    selection_id = uuid4().hex
+    seams = K.seam_edge_indices(part.shape)
+    selected = {}
+    result = []
+    for index, edge in enumerate(K.edges(part.shape)):
+        if index in seams:
+            continue
+        info = K.edge_info(edge)
+        if info["len"] <= 1e-8:
+            continue
+        edge_id = f"{selection_id}/{index}"
+        selected[edge_id] = edge
+        item = {"edge_id": edge_id, "length_mm": info["len"], "centre_mm": info["c"]}
+        try:
+            item["convex"] = K.edge_context(part.shape, edge)["convex"]
+        except (K.KernelError, RuntimeError):
+            item["convex"] = None
+        if "p0" in info:
+            item["endpoints_mm"] = [info["p0"], info["p1"]]
+        if "r" in info:
+            item["radius_mm"] = info["r"]
+        result.append(item)
+    doc._bridge_edge_selection = (part.id, part.shape, doc.active_config(), selected)
+    return {"part_id": part.id, "edges": result}
+
+
+def edge_references(doc, part_id, edge_ids):
+    part = _part(doc, part_id)
+    if (not isinstance(edge_ids, list) or not edge_ids
+            or not all(isinstance(edge_id, str) for edge_id in edge_ids)
+            or len(set(edge_ids)) != len(edge_ids)):
+        raise ToolError("Provide one or more distinct edge IDs from the current selection.")
+    selection = getattr(doc, "_bridge_edge_selection", None)
+    if (selection is None or selection[0] != part.id or selection[1] is not part.shape
+            or selection[2] != doc.active_config() or set(edge_ids) - selection[3].keys()):
+        raise ToolError("The edge selection changed. List the part's edges again.")
+    refs = []
+    for edge_id in edge_ids:
+        edge = selection[3][edge_id]
+        ref = F.make_ref(part.id, edge, "edge", part.shape)
+        try:
+            resolved_part, resolved_edge = F.resolve(doc.state, ref, "edge")
+        except K.KernelError as error:
+            raise ToolError(str(error)) from None
+        if resolved_part != part.id or not resolved_edge.IsSame(edge):
+            raise ToolError("FreeShape could not identify the selected edge unambiguously.")
+        refs.append(ref)
+    return refs

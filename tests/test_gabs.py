@@ -489,6 +489,43 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
             assert not fallback.errors
             assert fallback.feature(built["feature_id"])["type"] == "plugin:bridge-test-box"
             assert K.volume(fallback.state.parts[plugin_part["id"]].shape) == pytest.approx(4800)
+            selection = tool("freeshape_geometry_list_edges", document_id=document_id, part_id=plugin_part["id"])
+            edge = next(edge for edge in selection["edges"]
+                        if edge.get("length_mm") == pytest.approx(24)
+                        and all(point[:2] == pytest.approx([0, 0]) for point in edge["endpoints_mm"]))
+            assert edge["convex"] is True
+            failure_inputs = ((solid["id"], 2), (plugin_part["id"], 100))
+            for part_id, radius in failure_inputs:
+                rejected = rpc("tools/call", {
+                    "name": "freeshape_feature_add_fillet",
+                    "arguments": {"document_id": document_id, "part_id": part_id,
+                                  "edge_ids": [edge["edge_id"]], "radius_mm": radius},
+                })
+                assert rejected["isError"]
+            assert tool("freeshape_document_inspect")["parts"] == rebuilt["parts"]
+            rounded = tool("freeshape_feature_add_fillet", document_id=document_id,
+                           part_id=plugin_part["id"], edge_ids=[edge["edge_id"]], radius_mm=2)
+            assert not rounded["errors"]
+            [part] = [part for part in rounded["parts"] if part["id"] == plugin_part["id"]]
+            assert part["volume_mm3"] == pytest.approx(4800 - 24 * (4 - pi))
+            stale = rpc("tools/call", {
+                "name": "freeshape_feature_add_fillet",
+                "arguments": {"document_id": document_id, "part_id": plugin_part["id"],
+                              "edge_ids": [edge["edge_id"]], "radius_mm": 2},
+            })
+            assert stale["isError"]
+            restored = tool("freeshape_document_undo", document_id=document_id)
+            assert next(part for part in restored["parts"] if part["id"] == plugin_part["id"])[
+                "volume_mm3"] == pytest.approx(4800)
+            selection = tool("freeshape_geometry_list_edges", document_id=document_id, part_id=plugin_part["id"])
+            edge = next(edge for edge in selection["edges"]
+                        if edge.get("length_mm") == pytest.approx(24)
+                        and all(point[:2] == pytest.approx([0, 0]) for point in edge["endpoints_mm"]))
+            bevel = tool("freeshape_feature_add_chamfer", document_id=document_id,
+                         part_id=plugin_part["id"], edge_ids=[edge["edge_id"]], distance_mm=2)
+            assert not bevel["errors"]
+            assert next(part for part in bevel["parts"] if part["id"] == plugin_part["id"])[
+                "volume_mm3"] == pytest.approx(4752)
             assert settings.is_file(), "FreeShape settings escaped isolation"
         finally:
             try:

@@ -31,6 +31,15 @@ the variable with `feature/set_variable` to rebuild the dependent geometry.
 `document/undo` undoes the latest edit in the active Part Studio, including
 edits made in the desktop UI.
 
+## Solid edges
+
+Use `geometry/list_edges` to select edges on a single solid. It returns
+coordinates, lengths, and corner type where FreeShape can determine it.
+Pass edge IDs from the latest listing for that Part Studio to
+`feature/add_fillet` or `feature/add_chamfer`. List the edges again after a
+geometry change. After creation, the features use FreeShape's native
+geometric matching when the model rebuilds.
+
 ## Configurations and derived parts
 
 Use `document/open_studio` to open or switch to a saved Part Studio in the

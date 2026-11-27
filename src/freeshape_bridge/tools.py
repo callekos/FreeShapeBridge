@@ -10,7 +10,7 @@ from freeshape.document import Document
 from freeshape.sketch import ORIGIN, Sketch
 from lib_gab import Tool, ToolError
 
-from . import assemblies, drawings, files, plugin_features, sheets, studios
+from . import assemblies, drawings, files, geometry, plugin_features, sheets, studios
 
 
 def _schema(**properties):
@@ -493,4 +493,35 @@ def register_tools(server, window, dispatch):
         server, window, dispatch, "plugin/add_feature",
         "Add a feature registered by an installed FreeShape plugin.",
         add_plugin_feature, describe=_inspect, feature_type={"type": "string"}, parameters={"type": "object"},
+    )
+
+    def add_fillet(doc, part_id, edge_ids, radius_mm):
+        if not _positive_mm(radius_mm):
+            raise ToolError("Provide a positive radius in mm.")
+        refs = geometry.edge_references(doc, part_id, edge_ids)
+        return {"feature_id": _add_feature(doc, "fillet", edges=refs, radius=radius_mm)}
+
+    def add_chamfer(doc, part_id, edge_ids, distance_mm):
+        if not _positive_mm(distance_mm):
+            raise ToolError("Provide a positive distance in mm.")
+        refs = geometry.edge_references(doc, part_id, edge_ids)
+        return {"feature_id": _add_feature(doc, "chamfer", edges=refs, distance=distance_mm, tangent=False)}
+
+    _register_document_tool(
+        server, window, dispatch, "geometry/list_edges",
+        "List the solid part's current edges for fillets and chamfers.",
+        geometry.list_edges, part_id={"type": "string"},
+    )
+    edge_ids = {"type": "array", "items": {"type": "string"}, "minItems": 1, "uniqueItems": True}
+    _register_document_tool(
+        server, window, dispatch, "feature/add_fillet",
+        "Apply a constant-radius fillet to edges from the most recent edge listing.",
+        add_fillet, describe=_inspect, part_id={"type": "string"}, edge_ids=edge_ids,
+        radius_mm={"type": "number", "exclusiveMinimum": 0},
+    )
+    _register_document_tool(
+        server, window, dispatch, "feature/add_chamfer",
+        "Apply an equal-distance chamfer to edges from the most recent edge listing.",
+        add_chamfer, describe=_inspect, part_id={"type": "string"}, edge_ids=edge_ids,
+        distance_mm={"type": "number", "exclusiveMinimum": 0},
     )
