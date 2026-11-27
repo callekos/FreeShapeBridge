@@ -49,6 +49,7 @@ def test_gabs_launch_and_edit(tmp_path):
             "workingDir": str(tmp_path),
             "env": {
                 "FREESHAPE_PLUGINS": str(plugins),
+                "FREESHAPE_BRIDGE_DIRECTORY": str(tmp_path),
                 "FREESHAPE_GABS_AUTOSTART": "1",
                 "FREESHAPE_NO_RECOVERY": "1",
                 "FREESHAPE_NO_SPLASH": "1",
@@ -132,6 +133,57 @@ def test_gabs_launch_and_edit(tmp_path):
             reverted = tool("freeshape_document_undo", document_id=document_id)
             assert next(part for part in reverted["parts"] if part["id"] == new_part["id"])[
                 "volume_mm3"] == pytest.approx(1600)
+            backing = tool("freeshape_document_backing_file", document_id=document_id)
+            original = studio.read_bytes()
+            studio.write_bytes(original + b"\n")
+            rejected = rpc("tools/call", {
+                "name": "freeshape_document_save", "arguments": {"document_id": document_id, **backing},
+            })
+            assert rejected["isError"], rejected
+            assert studio.read_bytes() == original + b"\n"
+            current = tool("freeshape_document_backing_file", document_id=document_id)
+            saved = tool("freeshape_document_save", document_id=document_id, **current)
+            assert not saved["dirty"]
+            from freeshape.document import Document
+            from freeshape import kernel as K
+
+            reloaded = Document.load(str(studio))
+            assert not reloaded.errors
+            assert reloaded.uid == document_id
+            assert reloaded.feature(extrusion["feature_id"])["params"]["depth"] == "#bridge_depth"
+            assert K.volume(reloaded.state.parts[new_part["id"]].shape) == pytest.approx(1600)
+            assert not (tmp_path / "bracket.fshape.tmp").exists()
+            assert reloaded.versions
+            tool("freeshape_exchange_export_part", document_id=document_id,
+                 part_id=new_part["id"], filename="solid.step")
+            imported = K.import_step(str(tmp_path / "solid.step"))
+            assert len(imported) == 1
+            assert K.volume(imported[0]) == pytest.approx(1600)
+            for actual, expected in zip(K.bbox(imported[0]),
+                                        K.bbox(reloaded.state.parts[new_part["id"]].shape)):
+                assert actual == pytest.approx(expected, abs=1e-6)
+            tool("freeshape_exchange_export_part", document_id=document_id,
+                 part_id=new_part["id"], filename="solid.stl")
+            mesh = (tmp_path / "solid.stl").read_bytes()
+            triangles = int.from_bytes(mesh[80:84], "little")
+            assert triangles == 12 and len(mesh) == 84 + 50 * triangles
+            for filename in ("solid.stl", "../outside.stl"):
+                rejected = rpc("tools/call", {
+                    "name": "freeshape_exchange_export_part",
+                    "arguments": {"document_id": document_id, "part_id": new_part["id"],
+                                  "filename": filename},
+                })
+                assert rejected["isError"], rejected
+            assert (tmp_path / "solid.stl").read_bytes() == mesh
+            assert not (tmp_path.parent / "outside.stl").exists()
+            roundtrip = tool("freeshape_exchange_import_step", document_id=document_id,
+                             filename="solid.step")
+            assert not roundtrip["errors"]
+            inserted = [part for part in roundtrip["parts"] if part["id"] not in
+                        {existing["id"] for existing in reverted["parts"]}]
+            assert [part["volume_mm3"] for part in inserted] == pytest.approx([1600])
+            undo_import = tool("freeshape_document_undo", document_id=document_id)
+            assert undo_import["parts"] == reverted["parts"]
             undone = tool("freeshape_document_undo", document_id=document_id)
             assert {part["id"] for part in undone["parts"]} == {part["id"] for part in updated["parts"]}
             assert settings.is_file(), "FreeShape settings escaped isolation"

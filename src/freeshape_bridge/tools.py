@@ -10,6 +10,8 @@ from freeshape.document import Document
 from freeshape.sketch import ORIGIN, Sketch
 from lib_gab import Tool, ToolError
 
+from . import files
+
 
 def _schema(**properties):
     return {"type": "object", "properties": properties, "required": list(properties),
@@ -167,6 +169,10 @@ def _extrusion(doc, sketch_id, depth):
     return {"feature_id": feature_id}
 
 
+def _import_step(doc, filename):
+    return {"feature_id": _add_feature(doc, "import", **files.read_step(filename))}
+
+
 def _undo(doc):
     if not doc.can_undo():
         raise ToolError("This document has no edits to undo.")
@@ -174,7 +180,7 @@ def _undo(doc):
     return {}
 
 
-def _register_edit(server, window, dispatch, tool_name, description, edit, *, inspect=False, **properties):
+def _register_studio_tool(server, window, dispatch, tool_name, description, edit, *, inspect=False, **properties):
     def run(args):
         if set(args) != {"document_id", *properties}:
             raise ToolError("Provide exactly the arguments described for this tool.")
@@ -207,20 +213,37 @@ def register_tools(server, window, dispatch):
                 depth_mm={"type": "number", "exclusiveMinimum": 0, "maximum": 1e9}),
         lambda args: dispatch(lambda: _set_extrusion_depth(window, args)),
     ))
-    _register_edit(server, window, dispatch, "sketch/add_rectangle",
+    _register_studio_tool(server, window, dispatch, "sketch/add_rectangle",
                    "Create a fully constrained rectangle on a standard plane.", _rectangle,
                    plane={"enum": ["Top", "Front", "Right"], "type": "string"},
                    width_mm={"type": "number", "exclusiveMinimum": 0, "maximum": 1e9},
                    height_mm={"type": "number", "exclusiveMinimum": 0, "maximum": 1e9})
-    _register_edit(server, window, dispatch, "feature/add_variable",
+    _register_studio_tool(server, window, dispatch, "feature/add_variable",
                    "Create a named FreeShape variable from a value or expression.", _variable,
                    name={"type": "string"}, expression={"type": "string"})
-    _register_edit(server, window, dispatch, "feature/set_variable",
+    _register_studio_tool(server, window, dispatch, "feature/set_variable",
                    "Change an existing variable and rebuild the features that depend on it.", _set_variable,
                    inspect=True, feature_id={"type": "string"}, expression={"type": "string"})
-    _register_edit(server, window, dispatch, "feature/add_extrusion",
+    _register_studio_tool(server, window, dispatch, "feature/add_extrusion",
                    "Extrude the single region of a sketch into a new solid. Depth is in mm or a FreeShape expression.",
                    _extrusion, inspect=True, sketch_id={"type": "string"},
                    depth={"type": ["number", "string"]})
-    _register_edit(server, window, dispatch, "document/undo",
+    _register_studio_tool(server, window, dispatch, "document/undo",
                    "Undo the last edit in the active Part Studio.", _undo, inspect=True)
+    def save(doc, filename, disk_revision):
+        result = files.save(doc, filename, disk_revision)
+        window._drop_autosave(doc)
+        return result
+
+    _register_studio_tool(server, window, dispatch, "document/backing_file",
+                   "Read the filename and disk revision for a Part Studio saved in the bridge directory.",
+                   files.backing_file)
+    _register_studio_tool(server, window, dispatch, "document/save",
+                   "Save the active Part Studio if its backing file still matches the supplied disk revision.",
+                   save, inspect=True, filename={"type": "string"}, disk_revision={"type": "string"})
+    _register_studio_tool(server, window, dispatch, "exchange/export_part",
+                   "Export one part to a new STEP or STL file in the bridge directory.", files.export_part,
+                   part_id={"type": "string"}, filename={"type": "string"})
+    _register_studio_tool(server, window, dispatch, "exchange/import_step",
+                   "Import a STEP file from the bridge directory into the active Part Studio.", _import_step,
+                   inspect=True, filename={"type": "string"})

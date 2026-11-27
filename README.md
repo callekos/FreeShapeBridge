@@ -29,7 +29,24 @@ variable-driven extrusion, create a variable with `feature/add_variable`,
 then pass an expression such as `#depth` to `feature/add_extrusion`. Change
 the variable with `feature/set_variable` to rebuild the dependent geometry.
 `document/undo` undoes the latest edit in the active Part Studio, including
-edits made in the desktop UI. Save from FreeShape to write the edit to disk.
+edits made in the desktop UI.
+
+## Save and exchange files
+
+Set `FREESHAPE_BRIDGE_DIRECTORY` to an existing absolute directory in the
+GABS launch environment. File tools use filenames in that directory.
+
+- Save a Part Studio to its existing backing file with `document/save`.
+  Pass the filename and disk revision from `document/backing_file`. If the
+  file changed, check it before trying again. Use FreeShape's Save As for
+  a new document.
+- Export a part by ID with `exchange/export_part`. Choose a new `.step`,
+  `.stp`, or `.stl` filename. Export publication requires a filesystem
+  that supports hard links.
+- Import a STEP file with `exchange/import_step`. It adds an import feature
+  to the active Part Studio, which can be undone.
+
+## Development
 
 Add tools in `src/freeshape_bridge/tools.py`. Dispatch all document access
 through the Qt main thread. Run `./scripts/check` with uv and the sibling
