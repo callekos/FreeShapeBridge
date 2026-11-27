@@ -14,7 +14,7 @@ import pytest
 
 
 @pytest.mark.skipif(not os.environ.get("FREESHAPE_TEST_GABS"), reason="requires a GABS binary")
-def test_gabs_launch_and_edit(tmp_path):
+def test_gabs_launch_and_edit(tmp_path, monkeypatch):
     root = Path(__file__).resolve().parents[1]
     plugins = tmp_path / "plugins"
     plugins.mkdir()
@@ -388,6 +388,75 @@ def test_gabs_launch_and_edit(tmp_path):
                 instance["id"]: instance["transform"] for instance in saved_assembly["instances"]
             }
             assert reloaded_assembly.dof == saved_assembly["degrees_of_freedom"]
+            source = tool("freeshape_document_open_studio", filename="bracket.fshape")
+            assert source["document_id"] == document_id
+            rows = [{"name": "Short", "vars": {"bridge_depth": "8 mm"}},
+                    {"name": "Long", "vars": {"bridge_depth": "16 mm"}}]
+            configured = tool("freeshape_configuration_set_table", document_id=document_id,
+                              rows=rows, active="Short")
+            assert configured["configuration"] == "Short"
+            assert next(part["volume_mm3"] for part in configured["parts"] if part["id"] == solid["id"]) == pytest.approx(1600)
+            invalid = rpc("tools/call", {
+                "name": "freeshape_configuration_set_table",
+                "arguments": {"document_id": document_id, "active": "Broken",
+                              "rows": [{"name": "Broken", "vars": {"bridge_depth": "0 mm"}}]},
+            })
+            assert invalid["isError"]
+            assert tool("freeshape_document_inspect")["configuration"] == "Short"
+
+            Document().save(str(tmp_path / "derived.fshape"))
+            derived = tool("freeshape_document_open_studio", filename="derived.fshape")
+            linked = tool("freeshape_feature_derive_part", document_id=derived["document_id"],
+                          filename="bracket.fshape", part_id=solid["id"], configuration="Long")
+            assert [part["volume_mm3"] for part in linked["parts"]] == pytest.approx([3200])
+            linked_config = tool("freeshape_configuration_set_table", document_id=derived["document_id"],
+                                 rows=[{"name": "Linked"}], active="Linked")
+            tool("freeshape_document_open_studio", filename="bracket.fshape")
+            cycle = rpc("tools/call", {
+                "name": "freeshape_feature_derive_part",
+                "arguments": {"document_id": document_id, "filename": "derived.fshape",
+                              "part_id": linked_config["parts"][0]["id"], "configuration": "Linked"},
+            })
+            assert cycle["isError"]
+            protected = rpc("tools/call", {
+                "name": "freeshape_configuration_set_table",
+                "arguments": {"document_id": document_id, "active": "Short", "rows": rows[:1]},
+            })
+            assert protected["isError"]
+            active = tool("freeshape_configuration_activate", document_id=document_id, name="Long")
+            assert next(part["volume_mm3"] for part in active["parts"] if part["id"] == solid["id"]) == pytest.approx(3200)
+            undone_switch = tool("freeshape_document_undo", document_id=document_id)
+            assert undone_switch["configuration"] == "Short"
+            assert undone_switch["configurations"] == ["Short", "Long"]
+            rows[1]["vars"]["bridge_depth"] = "12 mm"
+            tool("freeshape_configuration_set_table", document_id=document_id, rows=rows, active="Short")
+            source_file = tool("freeshape_document_backing_file", document_id=document_id)
+            tool("freeshape_document_save", document_id=document_id, **source_file)
+            updated_link = tool("freeshape_document_open_studio", filename="derived.fshape")
+            assert [part["volume_mm3"] for part in updated_link["parts"]] == pytest.approx([2400])
+            derived_file = tool("freeshape_document_backing_file", document_id=derived["document_id"])
+            tool("freeshape_document_save", document_id=derived["document_id"], **derived_file)
+            reopened_source = Document.load(str(studio))
+            assert reopened_source.config_names() == ["Short", "Long"]
+            assert reopened_source.active_config() == "Short"
+            document_copy = Document.load(str(tmp_path / "derived.fshape"))
+            assert not document_copy.errors
+            assert [K.volume(part.shape) for part in document_copy.state.parts.values()] == pytest.approx([2400])
+            from freeshape import features as F
+
+            link_calls = []
+
+            def resolve_persisted_source(params):
+                link_calls.append((params["uid"], params["config"], params["path"]))
+                part = reopened_source.state_for(params["config"]).parts[params["parts"][0]]
+                return [(part.name, part.shape, part.color, part.face_colors)]
+
+            with monkeypatch.context() as context:
+                context.setattr(F, "LINKER", resolve_persisted_source)
+                live = Document.load(str(tmp_path / "derived.fshape"))
+            assert link_calls and all(call == (document_id, "Long", str(studio)) for call in link_calls)
+            assert not live.errors
+            assert [K.volume(part.shape) for part in live.state.parts.values()] == pytest.approx([2400])
             assert settings.is_file(), "FreeShape settings escaped isolation"
         finally:
             try:

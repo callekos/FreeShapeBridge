@@ -31,6 +31,19 @@ the variable with `feature/set_variable` to rebuild the dependent geometry.
 `document/undo` undoes the latest edit in the active Part Studio, including
 edits made in the desktop UI.
 
+## Configurations and derived parts
+
+Use `document/open_studio` to open or switch to a saved Part Studio in the
+bridge directory. `configuration/set_table` replaces the named rows and
+checks each configuration for rebuild errors. Rows can override variable
+expressions or suppress features. `configuration/activate` switches rows
+as an undoable edit.
+
+`feature/derive_part` links one part from a named configuration of another
+Part Studio. The link stays on that configuration when the source tab
+switches rows. Save both studios to keep the link and its geometry fallback
+on disk.
+
 ## Save and exchange files
 
 Set `FREESHAPE_BRIDGE_DIRECTORY` to an existing absolute directory in the

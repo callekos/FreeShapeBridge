@@ -10,7 +10,7 @@ from freeshape.document import Document
 from freeshape.sketch import ORIGIN, Sketch
 from lib_gab import Tool, ToolError
 
-from . import assemblies, drawings, files, sheets
+from . import assemblies, drawings, files, sheets, studios
 
 
 def _schema(**properties):
@@ -31,6 +31,8 @@ def _inspect(window):
         "document_id": doc.uid,
         "name": doc.name,
         "dirty": doc.dirty,
+        "configuration": doc.active_config(),
+        "configurations": doc.config_names(),
         "features": [
             {"id": feature["id"], "name": feature["name"], "type": feature["type"],
              "suppressed": feature.get("suppressed", False),
@@ -433,4 +435,45 @@ def register_tools(server, window, dispatch):
         "Save an untitled drawing to a new file in the bridge directory.",
         save_drawing, select=drawings.active, describe=drawings.describe,
         filename={"type": "string"}, revision={"type": "string"},
+    )
+
+    def open_studio(args):
+        if set(args) != {"filename"}:
+            raise ToolError("Provide the Part Studio filename.")
+
+        def on_main_thread():
+            _require_idle(window)
+            studios.open_file(window, args["filename"])
+            return _inspect(window)
+
+        return dispatch(on_main_thread)
+
+    def derive(doc, filename, part_id, configuration):
+        params = studios.derive_parameters(window, doc, filename, part_id, configuration)
+        return {"feature_id": _add_feature(doc, "derived", **params)}
+
+    server.register_tool(Tool(
+        "document/open_studio", "Open a Part Studio file in the bridge directory.",
+        _schema(filename={"type": "string"}), open_studio,
+    ))
+    _register_document_tool(
+        server, window, dispatch, "configuration/set_table",
+        "Replace the Part Studio configuration table and select its active configuration.",
+        lambda doc, **args: studios.set_table(window, doc, **args), describe=_inspect, active={"type": "string"},
+        rows={"type": "array", "minItems": 1, "maxItems": 32,
+              "items": {"type": "object", "required": ["name"], "additionalProperties": False,
+                        "properties": {"name": {"type": "string"},
+                                       "vars": {"type": "object", "additionalProperties": {"type": "string"}},
+                                       "suppress": {"type": "array", "items": {"type": "string"}}}}},
+    )
+    _register_document_tool(
+        server, window, dispatch, "configuration/activate",
+        "Switch the Part Studio to an existing configuration.",
+        studios.activate, describe=_inspect, name={"type": "string"},
+    )
+    _register_document_tool(
+        server, window, dispatch, "feature/derive_part",
+        "Link a part from a named configuration of another Part Studio.",
+        derive, describe=_inspect, filename={"type": "string"}, part_id={"type": "string"},
+        configuration={"type": "string"},
     )
