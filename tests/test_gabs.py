@@ -19,7 +19,11 @@ def test_gabs_launch_and_edit(tmp_path):
     plugins.mkdir()
     shutil.copy(root / "src/freeshape_bridge/plugin/freeshape_gabs.py", plugins)
     studio = tmp_path / "bracket.fshape"
-    shutil.copy(root.parent / "FreeShape/examples/bracket.fshape", studio)
+    examples = root.parent / "FreeShape/examples"
+    shutil.copy(examples / "bracket.fshape", studio)
+    for filename in ("hinge.fasm", "hinge_parts.fshape"):
+        shutil.copy(examples / filename, tmp_path)
+
     # QSettings uses native preferences on macOS unless its format is overridden.
     # Apply the test override before running FreeShape's normal entry point.
     settings = tmp_path / "freeshape.ini"
@@ -186,6 +190,61 @@ def test_gabs_launch_and_edit(tmp_path):
             assert undo_import["parts"] == reverted["parts"]
             undone = tool("freeshape_document_undo", document_id=document_id)
             assert {part["id"] for part in undone["parts"]} == {part["id"] for part in updated["parts"]}
+            assembly = tool("freeshape_assembly_open", filename="hinge.fasm")
+            assert not assembly["errors"]
+            assert len(assembly["instances"]) == 3 and len(assembly["mates"]) == 2
+            base = next(instance for instance in assembly["instances"] if instance["fixed"])
+            asm_id = assembly["document_id"]
+            assembly_file = json.loads((tmp_path / "hinge.fasm").read_text())
+            assembly_file["instances"][0]["source"].update(path="../outside.fshape", relpath="../outside.fshape")
+            (tmp_path / "outside.fasm").write_text(json.dumps(assembly_file))
+            rejected = rpc("tools/call", {
+                "name": "freeshape_assembly_open", "arguments": {"filename": "outside.fasm"},
+            })
+            assert rejected["isError"], rejected
+            insertion = tool("freeshape_assembly_insert_part", document_id=asm_id,
+                             filename="hinge_parts.fshape", part_id=base["part_id"], revision=assembly["revision"])
+            inserted_id = insertion["instance_id"]
+            placed = next(instance for instance in insertion["instances"] if instance["id"] == inserted_id)
+            assert placed["transform"] != base["transform"]
+            assert sum(row["qty"] for row in insertion["bom"]) == 4
+            assert any(row["qty"] == 2 and placed["name"] in row["instances"] for row in insertion["bom"])
+            rejected = rpc("tools/call", {
+                "name": "freeshape_assembly_fasten_origins",
+                "arguments": {"document_id": asm_id, "base_id": base["id"],
+                              "moving_id": inserted_id, "revision": assembly["revision"]},
+            })
+            assert rejected["isError"], rejected
+            assert tool("freeshape_assembly_inspect") == {key: value for key, value in insertion.items()
+                                                         if key != "instance_id"}
+            mated = tool("freeshape_assembly_fasten_origins", document_id=asm_id,
+                         base_id=base["id"], moving_id=inserted_id, revision=insertion["revision"])
+            assert not mated["errors"]
+            assert mated["degrees_of_freedom"] == insertion["degrees_of_freedom"] - 6
+            mated_part = next(instance for instance in mated["instances"] if instance["id"] == inserted_id)
+            assert mated_part["degrees_of_freedom"] == 0
+            for actual, expected in zip(mated_part["transform"], base["transform"]):
+                assert actual == pytest.approx(expected, abs=1e-6)
+            undone_mate = tool("freeshape_assembly_undo", document_id=asm_id, revision=mated["revision"])
+            assert len(undone_mate["mates"]) == 2
+            assert next(instance for instance in undone_mate["instances"]
+                        if instance["id"] == inserted_id)["transform"] == placed["transform"]
+            hinge = next(mate for mate in undone_mate["mates"] if mate["type"] == "revolute")
+            driven = tool("freeshape_assembly_turn_revolute", document_id=asm_id,
+                          mate_id=hinge["id"], degrees=30, revision=undone_mate["revision"])
+            assert not driven["errors"]
+            import numpy as np
+
+            before = {instance["id"]: instance for instance in undone_mate["instances"]}
+            after = {instance["id"]: instance for instance in driven["instances"]}
+            for instance_id, instance in before.items():
+                if instance["fixed"]:
+                    assert after[instance_id]["transform"] == instance["transform"]
+            previous_pose = np.array(before[hinge["moving_id"]]["transform"])[:3, :3]
+            driven_pose = np.array(after[hinge["moving_id"]]["transform"])[:3, :3]
+            assert np.trace(driven_pose @ previous_pose.T) == pytest.approx(1 + 2 * np.cos(np.pi / 6))
+            reset = tool("freeshape_assembly_undo", document_id=asm_id, revision=driven["revision"])
+            assert reset["instances"] == undone_mate["instances"]
             assert settings.is_file(), "FreeShape settings escaped isolation"
         finally:
             try:

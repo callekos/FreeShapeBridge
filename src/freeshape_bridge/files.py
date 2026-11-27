@@ -19,7 +19,7 @@ def _directory():
     return path
 
 
-def _file(filename, suffixes):
+def workspace_file(filename, suffixes):
     if (not isinstance(filename, str) or not filename or filename in {".", ".."}
             or any(char in filename for char in "/\\:\0")
             or Path(filename).suffix.lower() not in suffixes):
@@ -34,7 +34,7 @@ def _document_file(doc):
     if not doc.path:
         raise ToolError("Save this document in FreeShape before saving it through the bridge.")
     path = Path(doc.path)
-    target = _file(path.name, {".fshape"})
+    target = workspace_file(path.name, {".fshape"})
     if path.parent.resolve() != target.parent or not target.is_file():
         raise ToolError("The active document must be an existing file in the bridge directory.")
     return target
@@ -68,7 +68,7 @@ def save(doc, filename, disk_revision):
 
 
 def export_part(doc, part_id, filename):
-    path = _file(filename, {".step", ".stp", ".stl"})
+    path = workspace_file(filename, {".step", ".stp", ".stl"})
     part = doc.state.parts.get(part_id) if isinstance(part_id, str) else None
     if part is None:
         raise ToolError("Select an existing part.")
@@ -88,7 +88,7 @@ def export_part(doc, part_id, filename):
 
 
 def read_step(filename):
-    path = _file(filename, {".step", ".stp"})
+    path = workspace_file(filename, {".step", ".stp"})
     if not path.is_file():
         raise ToolError("The STEP file does not exist in the bridge directory.")
     try:

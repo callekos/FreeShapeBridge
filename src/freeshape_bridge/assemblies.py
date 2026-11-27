@@ -1,0 +1,156 @@
+"""Assembly tools backed by FreeShape's link resolver and mate solver."""
+
+from copy import deepcopy
+from hashlib import sha256
+import json
+from pathlib import Path
+from uuid import uuid4
+
+from freeshape import kernel as K
+from freeshape.assembly import AssemblyDoc
+from lib_gab import ToolError
+
+from .files import workspace_file
+
+
+def active(window):
+    if not isinstance(window.doc, AssemblyDoc):
+        raise ToolError("Open an Assembly in FreeShape.")
+    return window.doc
+
+
+def revision(doc):
+    if not hasattr(doc, "_bridge_session"):
+        doc._bridge_session = uuid4().hex
+    return sha256((doc._bridge_session + doc._snapshot()).encode()).hexdigest()
+
+
+def require_revision(doc, expected):
+    if revision(doc) != expected:
+        raise ToolError("The assembly changed. Inspect it again before editing.")
+
+
+def describe(window):
+    doc = active(window)
+    return {
+        "document_id": doc.uid,
+        "name": doc.name,
+        "revision": revision(doc),
+        "dirty": doc.dirty,
+        "instances": [
+            {"id": instance["id"], "name": instance["name"],
+             "fixed": instance["fixed"], "transform": instance["T"],
+             "degrees_of_freedom": doc.instance_dof(instance["id"]),
+             "part_id": instance["source"].get("part")}
+            for instance in doc.instances
+        ],
+        "mates": [
+            {"id": mate["id"], "type": mate["type"], "name": mate["name"],
+             "base_id": mate["a"]["inst"], "moving_id": mate["b"]["inst"]}
+            for mate in doc.mates
+        ],
+        "degrees_of_freedom": doc.dof,
+        "bom": doc.bom(),
+        "errors": dict(doc.errors),
+    }
+
+
+def open_file(window, filename):
+    path = workspace_file(filename, {".fasm"})
+    for doc in window.docs.values():
+        if doc.path and Path(doc.path).resolve() == path:
+            window.tabs.setCurrentIndex(window._tab_index(doc))
+            return describe(window)
+    try:
+        with path.open() as stream:
+            data = json.load(stream)
+        for instance in data.get("instances", []):
+            source = instance["source"]
+            if source.get("kind") != "studio":
+                continue
+            raw = source.get("relpath") or source.get("path")
+            if not isinstance(raw, str) or not raw:
+                raise ToolError("Each linked Part Studio needs a path in the bridge directory.")
+            linked = Path(raw)
+            if not linked.is_absolute():
+                linked = path.parent / linked
+            if linked.parent.resolve() != path.parent:
+                raise ToolError("A linked Part Studio is outside the bridge directory.")
+            canonical = workspace_file(linked.name, {".fshape"})
+            source["path"] = str(canonical)
+            source["relpath"] = canonical.name
+            studio = window.studio_by_uid(None, str(canonical), load=True)
+            if studio and window.studio_by_uid(studio.uid, str(canonical), load=True) is not studio:
+                raise ToolError("Close the other open copy of the linked Part Studio.")
+            if studio:
+                source["uid"] = studio.uid
+            elif window.studio_by_uid(source.get("uid"), load=False) is not None:
+                raise ToolError("The open Part Studio does not match the assembly link path.")
+        doc = AssemblyDoc.from_dict(data, str(path), resolver=window._resolve_source)
+    except ToolError:
+        raise
+    except (OSError, ValueError, KeyError, K.KernelError) as error:
+        raise ToolError(f"Could not open the assembly: {error}") from None
+    window._open_in_tab(doc)
+    return describe(window)
+
+
+def insert_part(window, doc, filename, part_id, revision):
+    require_revision(doc, revision)
+    path = workspace_file(filename, {".fshape"})
+    studio = window.studio_by_uid(None, str(path), load=True)
+    if studio is None or not isinstance(part_id, str) or part_id not in studio.state.parts:
+        raise ToolError("Select a current part ID from the linked Part Studio.")
+    if window.studio_by_uid(studio.uid, str(path), load=True) is not studio:
+        raise ToolError("Close the other open copy of this Part Studio before linking the part.")
+    source = {"kind": "studio", "uid": studio.uid, "part": part_id,
+              "path": str(path), "studio_name": studio.name}
+    config = studio.active_config()
+    if config:
+        source["config"] = config
+    return {"instance_id": doc.insert(source)}
+
+
+def fasten_origins(doc, base_id, moving_id, revision):
+    require_revision(doc, revision)
+    base = doc.instance(base_id)
+    moving = doc.instance(moving_id)
+    if base is None or moving is None or base is moving or not base["fixed"] or moving["fixed"]:
+        raise ToolError("Select a fixed base and a distinct, unfixed moving instance.")
+    if any(i not in doc.parts or i in doc.errors for i in (base_id, moving_id)):
+        raise ToolError("Both instances must have resolved geometry.")
+    if moving.get("sub") or any(moving_id in {mate["a"]["inst"], mate["b"]["inst"]} for mate in doc.mates):
+        raise ToolError("Select an unmated moving part outside any subassembly.")
+    frame = {"o": [0, 0, 0], "z": [0, 0, 1], "x": [1, 0, 0]}
+    mate = doc.make_mate("fastened")
+    mate.update(a={"inst": base_id, "frame": frame},
+                b={"inst": moving_id, "frame": deepcopy(frame)}, flip=True)
+    doc.add_mate(mate)
+    return {"mate_id": mate["id"]}
+
+
+
+def undo(doc, revision):
+    require_revision(doc, revision)
+    if not doc.can_undo():
+        raise ToolError("This assembly has no edits to undo.")
+    doc.undo()
+    return {}
+
+
+def turn_revolute(doc, mate_id, degrees, revision):
+    require_revision(doc, revision)
+    if type(degrees) not in (int, float) or not -360 <= degrees <= 360 or not degrees:
+        raise ToolError("Provide a nonzero turn between -360 and 360 degrees.")
+    mate = doc.mate(mate_id)
+    if (mate is None or mate["type"] != "revolute" or mate.get("suppressed")
+            or mate_id in doc.errors):
+        raise ToolError("Select an active, solved revolute mate.")
+    ids = [mate[side]["inst"] for side in ("a", "b")]
+    if any(i not in doc.parts or i in doc.errors for i in ids):
+        raise ToolError("Resolve both linked parts before turning this mate.")
+    if all(doc.instance(i)["fixed"] for i in ids):
+        raise ToolError("At least one instance must be free to move.")
+    doc.checkpoint()
+    doc.turn_mate(mate_id, degrees=degrees)
+    return {"mate_id": mate_id}

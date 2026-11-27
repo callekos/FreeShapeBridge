@@ -46,6 +46,19 @@ GABS launch environment. File tools use filenames in that directory.
 - Import a STEP file with `exchange/import_step`. It adds an import feature
   to the active Part Studio, which can be undone.
 
+## Assemblies
+
+Use `assembly/open` to open a saved assembly in the bridge directory. Keep
+the linked Part Studio files in the same directory. `assembly/inspect`
+returns instance IDs, poses, mates, remaining degrees of freedom, and
+the bill of materials.
+
+Use the latest assembly revision for each edit. `assembly/insert_part`
+inserts a linked Part Studio part. `assembly/fasten_origins` aligns
+an unmated instance to a fixed base using their local origins and axes.
+`assembly/turn_revolute` drives an existing hinge by a relative angle.
+`assembly/undo` uses FreeShape's assembly undo history.
+
 ## Development
 
 Add tools in `src/freeshape_bridge/tools.py`. Dispatch all document access
