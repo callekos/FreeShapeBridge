@@ -19,6 +19,7 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
     plugins = tmp_path / "plugins"
     plugins.mkdir()
     shutil.copy(root / "src/freeshape_bridge/plugin/freeshape_gabs.py", plugins)
+    shutil.copy(root / "tests/fixtures/bridge_box.py", plugins)
     studio = tmp_path / "bracket.fshape"
     examples = root.parent / "FreeShape/examples"
     shutil.copy(examples / "bracket.fshape", studio)
@@ -457,6 +458,37 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
             assert link_calls and all(call == (document_id, "Long", str(studio)) for call in link_calls)
             assert not live.errors
             assert [K.volume(part.shape) for part in live.state.parts.values()] == pytest.approx([2400])
+            before_plugin = tool("freeshape_document_open_studio", filename="bracket.fshape")
+            catalog = tool("freeshape_plugin_list_features")
+            [spec] = catalog["features"]
+            assert spec["feature_type"] == "plugin:bridge-test-box"
+            assert {field["key"] for field in spec["fields"]} == {"width", "height", "style"}
+            rejected = rpc("tools/call", {
+                "name": "freeshape_plugin_add_feature",
+                "arguments": {"document_id": document_id, "feature_type": spec["feature_type"],
+                              "parameters": {"width": 0}},
+            })
+            assert rejected["isError"]
+            assert tool("freeshape_document_inspect") == before_plugin
+            built = tool("freeshape_plugin_add_feature", document_id=document_id,
+                         feature_type=spec["feature_type"],
+                         parameters={"height": "#bridge_depth", "style": "double"})
+            previous_ids = {part["id"] for part in before_plugin["parts"]}
+            [plugin_part] = [part for part in built["parts"] if part["id"] not in previous_ids]
+            assert not built["errors"] and plugin_part["volume_mm3"] == pytest.approx(3200)
+            rebuilt = tool("freeshape_configuration_activate", document_id=document_id, name="Long")
+            assert next(part["volume_mm3"] for part in rebuilt["parts"] if part["id"] == plugin_part["id"]) == pytest.approx(4800)
+            plugin_file = tool("freeshape_document_backing_file", document_id=document_id)
+            tool("freeshape_document_save", document_id=document_id, **plugin_file)
+            persisted_plugin = json.loads(studio.read_text())["plugin_copies"][built["feature_id"]]
+            assert persisted_plugin["breps"]
+            from freeshape import plugins as P
+
+            assert "plugin:bridge-test-box" not in P.FEATURES
+            fallback = Document.load(str(studio))
+            assert not fallback.errors
+            assert fallback.feature(built["feature_id"])["type"] == "plugin:bridge-test-box"
+            assert K.volume(fallback.state.parts[plugin_part["id"]].shape) == pytest.approx(4800)
             assert settings.is_file(), "FreeShape settings escaped isolation"
         finally:
             try:

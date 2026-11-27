@@ -99,6 +99,18 @@ coordinates for straight panel edges. Pass a current edge ID to
 stock using FreeShape's bounding-box nesting. Specify the stock size,
 spacing, and margin. The DXF includes stock outlines, cuts, and bends.
 
+## Plugin features
+
+`plugin/list_features` describes features that FreeShape has already loaded.
+Use `plugin/add_feature` with a feature type and a parameter object. Supply
+declared scalar values, numeric expressions, or current part IDs in a part
+selection field. Other selection types are listed for discovery and require
+the FreeShape UI. Boolean features create new geometry by default. Pass
+`op` explicitly to add, remove, or intersect.
+
+FreeShape runs plugin code during rebuilds. Install plugins you trust in
+FreeShape before exposing the session through GABS.
+
 ## Development
 
 Add tools in `src/freeshape_bridge/tools.py`. Dispatch all document access

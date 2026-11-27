@@ -10,7 +10,7 @@ from freeshape.document import Document
 from freeshape.sketch import ORIGIN, Sketch
 from lib_gab import Tool, ToolError
 
-from . import assemblies, drawings, files, sheets, studios
+from . import assemblies, drawings, files, plugin_features, sheets, studios
 
 
 def _schema(**properties):
@@ -80,7 +80,7 @@ def _require_idle(window):
         raise ToolError("Finish the current FreeShape edit first.")
 
 
-def _add_feature(doc, kind, **params):
+def _add_feature(doc, kind, /, **params):
     feature = doc.make_feature(kind)
     feature["params"].update(params)
     index = doc.insert_index()
@@ -476,4 +476,21 @@ def register_tools(server, window, dispatch):
         "Link a part from a named configuration of another Part Studio.",
         derive, describe=_inspect, filename={"type": "string"}, part_id={"type": "string"},
         configuration={"type": "string"},
+    )
+
+    def list_plugins(args):
+        if args:
+            raise ToolError("This tool takes no arguments.")
+        return dispatch(plugin_features.catalog)
+
+    def add_plugin_feature(doc, feature_type, parameters):
+        values = plugin_features.parameters(doc, feature_type, parameters)
+        return {"feature_id": _add_feature(doc, feature_type, **values)}
+
+    server.register_tool(Tool("plugin/list_features", "List features registered by installed plugins.",
+                              _schema(), list_plugins))
+    _register_document_tool(
+        server, window, dispatch, "plugin/add_feature",
+        "Add a feature registered by an installed FreeShape plugin.",
+        add_plugin_feature, describe=_inspect, feature_type={"type": "string"}, parameters={"type": "object"},
     )
