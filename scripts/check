@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p .logs
+export PYTHONPATH="$PWD/src:$PWD/../FreeShape:$PWD/../lib-gab-python/src"
+stage() {
+    step=$1
+    shift
+    if ! "$@" >>.logs/check.log 2>&1; then
+        tail -25 .logs/check.log >&2
+        printf '%s failed. Full log: %s/.logs/check.log\n' "$step" "$PWD" >&2
+        exit 1
+    fi
+}
+: >.logs/check.log
+stage tests uv run --no-project --python 3.13 --with pytest \
+    --with-requirements ../FreeShape/requirements.txt python -m pytest -q
+stage packaging uv build
+printf 'ok\n'

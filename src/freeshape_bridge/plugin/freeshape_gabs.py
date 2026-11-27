@@ -1,0 +1,97 @@
+"""Expose the active Part Studio to GABS."""
+
+from concurrent.futures import Future, TimeoutError
+
+from PySide6.QtCore import QObject, Qt, Signal, Slot
+from PySide6.QtWidgets import QApplication
+
+import freeshape
+from freeshape_bridge.tools import register_tools
+from lib_gab import Server, ToolError
+
+
+class Dispatcher(QObject):
+    requested = Signal(object, object)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.active = True
+        self.requested.connect(self.run, Qt.ConnectionType.QueuedConnection)
+
+    @Slot(object, object)
+    def run(self, work, future):
+        if not future.set_running_or_notify_cancel():
+            return
+        try:
+            if not self.active:
+                raise ToolError("The FreeShape bridge has stopped.")
+            future.set_result(work())
+        except Exception as error:
+            future.set_exception(error)
+
+    def call(self, work):
+        future = Future()
+        try:
+            self.requested.emit(work, future)
+        except RuntimeError:
+            raise ToolError("The FreeShape bridge has stopped.") from None
+        try:
+            return future.result(timeout=5)
+        except TimeoutError:
+            if future.cancel():
+                raise ToolError("FreeShape is busy. The operation did not start.") from None
+            return future.result()
+
+
+class Bridge:
+    def __init__(self, window):
+        self.server = Server.from_environment("FreeShape", freeshape.__version__)
+        self.dispatcher = Dispatcher(window)
+        register_tools(self.server, window, self.dispatcher.call)
+        try:
+            self.server.start()
+        except OSError:
+            self.dispatcher.deleteLater()
+            raise
+        self.app = QApplication.instance()
+        self.window = window
+        self.app.aboutToQuit.connect(self.stop)
+        self.window.destroyed.connect(self.stop)
+
+    def stop(self, destroyed_window=None):
+        if not self.dispatcher.active:
+            return
+        self.dispatcher.active = False
+        self.server.close()
+        self.app.aboutToQuit.disconnect(self.stop)
+        if destroyed_window is None:
+            self.window.destroyed.disconnect(self.stop)
+        self.dispatcher.deleteLater()
+
+
+def start(ctx):
+    window = ctx.main
+    if getattr(window, "_freeshape_gabs_bridge", None) is not None:
+        ctx.message("The GABS bridge is already running.")
+        return
+    try:
+        window._freeshape_gabs_bridge = Bridge(window)
+    except (KeyError, ValueError, OSError) as error:
+        ctx.message(f"Cannot start the GABS bridge. Check the GABS launch environment. {error}")
+        return
+    window.status.showMessage("The GABS bridge is running.", 6000)
+
+
+def stop(ctx):
+    window = ctx.main
+    bridge = getattr(window, "_freeshape_gabs_bridge", None)
+    if bridge is not None:
+        bridge.stop()
+        window._freeshape_gabs_bridge = None
+    window.status.showMessage("The GABS bridge is stopped.", 6000)
+
+
+def register(api):
+    api.info(name="FreeShape GABS bridge", version="0.1.0")
+    api.add_command("Start GABS bridge", start)
+    api.add_command("Stop GABS bridge", stop)
