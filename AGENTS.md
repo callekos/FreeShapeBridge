@@ -6,20 +6,18 @@ Run `./scripts/check` after a code change. It saves full output in
 ## Workflow coverage
 
 Run the GABS test with `FREESHAPE_TEST_GABS` set to an absolute binary path.
-It launches the desktop app through GABS and uses MCP to inspect and edit the
-bundled bracket. Keep its settings and document copies in the test directory.
+It launches FreeShape through GABS and verifies these workflows over MCP.
+Keep its settings and document copies in the test directory.
 
-Extend that path to cover these FreeShape workflows. Use a real document or an
-exported file to verify each outcome.
-
-- Part Studio. Create a constrained sketch, build and edit a solid, inspect
-  model references, then rebuild and undo. Cover variable-driven features.
-- Assemblies. Insert parts, apply a mate, and check the solved placement and
-  bill of materials.
-- Drawings. Add a view and a dimension, then check PDF or DXF export.
-- Sheet metal. Build and bend a part, flatten it, and check bend lines or the
-  flat pattern export. Include a stock layout.
-- Document lifecycle. Save and reopen linked documents. Check configurations,
-  derived parts, and version history.
-- Exchange and extensions. Round-trip STEP and check a mesh export. Run a
-  declared plugin feature and verify the generated geometry.
+- Part Studio. Constrain and extrude a profile, change its driving angle,
+  and verify the solid and edge features rebuild. Check Undo and version restore.
+- Assemblies. Insert a linked part, create a mate, turn a hinge, and check
+  placement, the bill of materials, and saved links.
+- Drawings. Add a view and a dimension. Verify editable DXF entities and reopen
+  the drawing against its saved source.
+- Sheet metal. Build a flange, check the flat outline and bend line, and verify
+  the stock layout.
+- Document lifecycle. Save and reopen linked documents. Check configuration
+  overrides and suppression, derived parts, and named versions.
+- Exchange and extensions. Round-trip STEP, check STL, rebuild exported Python
+  projects, and measure geometry built by a registered plugin feature.

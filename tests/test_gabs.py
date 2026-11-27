@@ -12,13 +12,15 @@ from threading import Thread
 
 import pytest
 
+from freeshape_bridge.plugin import freeshape_gabs
+
 
 @pytest.mark.skipif(not os.environ.get("FREESHAPE_TEST_GABS"), reason="requires a GABS binary")
 def test_gabs_launch_and_edit(tmp_path, monkeypatch):
     root = Path(__file__).resolve().parents[1]
     plugins = tmp_path / "plugins"
     plugins.mkdir()
-    shutil.copy(root / "src/freeshape_bridge/plugin/freeshape_gabs.py", plugins)
+    shutil.copy(freeshape_gabs.__file__, plugins)
     shutil.copy(root / "tests/fixtures/bridge_box.py", plugins)
     studio = tmp_path / "bracket.fshape"
     examples = root.parent / "FreeShape/examples"
@@ -394,9 +396,12 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
             assert np.trace(driven_pose @ previous_pose.T) == pytest.approx(1 + 2 * np.cos(np.pi / 6))
             reset = tool("freeshape_assembly_undo", document_id=asm_id, revision=driven["revision"])
             assert reset["instances"] == undone_mate["instances"]
+            final_mate = tool("freeshape_assembly_fasten_origins", document_id=asm_id,
+                              base_id=base["id"], moving_id=inserted_id, revision=reset["revision"])
+            assert not final_mate["errors"]
             backing = tool("freeshape_assembly_backing_file", document_id=asm_id)
             saved_assembly = tool("freeshape_assembly_save", document_id=asm_id,
-                                  revision=reset["revision"], **backing)
+                                  revision=final_mate["revision"], **backing)
             assert not saved_assembly["dirty"]
             from freeshape.assembly import AssemblyDoc
 
@@ -410,6 +415,7 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
                 resolver=lambda source: linked_studio.state.parts[linked_studio.part_id(source["part"])],
             )
             assert not reloaded_assembly.errors and reloaded_assembly.bom() == saved_assembly["bom"]
+            assert reloaded_assembly.mate(final_mate["mate_id"])["b"]["inst"] == inserted_id
             assert {instance["id"]: instance["T"] for instance in reloaded_assembly.instances} == {
                 instance["id"]: instance["transform"] for instance in saved_assembly["instances"]
             }
@@ -430,7 +436,7 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
             source = tool("freeshape_document_open_studio", filename="bracket.fshape")
             assert source["document_id"] == document_id
             rows = [{"name": "Short", "vars": {"bridge_depth": "8 mm"}},
-                    {"name": "Long", "vars": {"bridge_depth": "16 mm"}}]
+                    {"name": "Long", "vars": {"bridge_depth": "16 mm"}, "suppress": [bent["feature_id"]]}]
             configured = tool("freeshape_configuration_set_table", document_id=document_id,
                               rows=rows, active="Short")
             assert configured["configuration"] == "Short"
@@ -464,6 +470,7 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
             assert protected["isError"]
             active = tool("freeshape_configuration_activate", document_id=document_id, name="Long")
             assert next(part["volume_mm3"] for part in active["parts"] if part["id"] == solid["id"]) == pytest.approx(3200)
+            assert next(part["volume_mm3"] for part in active["parts"] if part["id"] == sheet_id) == pytest.approx(80 * 50 * 1.5)
             undone_switch = tool("freeshape_document_undo", document_id=document_id)
             assert undone_switch["configuration"] == "Short"
             assert undone_switch["configurations"] == ["Short", "Long"]

@@ -16,12 +16,28 @@ python -m pip install -e ../FreeShape -e ../lib-gab-python -e .
 In FreeShape, open **Document > Plugins > Manage plugins**. Install
 `src/freeshape_bridge/plugin/freeshape_gabs.py`.
 
-Launch FreeShape with the GABS environment in that Python environment.
-Configure GABS to manage the FreeShape process and enable its GABP bridge.
-Set `FREESHAPE_GABS_AUTOSTART=1` in the GABS launch environment to start
-the installed plugin automatically. For manual startup, choose **Document >
-Plugins > Start GABS bridge**, then connect through GABS. Use **Stop GABS
-bridge** to close the endpoint.
+Add a FreeShape entry under `games` in your GABS configuration. Set
+`target` to the Python executable from the environment where you installed
+FreeShape and the bridge. Use an existing absolute directory for project files.
+
+```json
+"freeshape": {
+  "id": "freeshape",
+  "name": "FreeShape",
+  "launchMode": "DirectPath",
+  "target": "/path/to/venv/bin/python",
+  "args": ["-m", "freeshape"],
+  "env": {
+    "FREESHAPE_GABS_AUTOSTART": "1",
+    "FREESHAPE_BRIDGE_DIRECTORY": "/path/to/projects"
+  }
+}
+```
+
+Use `games_start` and then `games_tool_names` with `gameId: "freeshape"`
+to discover the bridge. To start it manually in a FreeShape process launched by
+GABS, choose **Document > Plugins > Start GABS bridge**, then connect through
+GABS. Use **Stop GABS bridge** to close the endpoint.
 
 Call `document/inspect` to get the document and feature IDs. Pass those IDs
 and `depth_mm` to `feature/set_extrusion_depth` to edit a fixed depth. For a
@@ -143,6 +159,9 @@ FreeShape before exposing the session through GABS.
 and the project documents linked to it among the open tabs. Open the
 linked Part Studios before exporting an assembly or drawing. Use a new
 output directory if you run the generated script to write document files.
+FreeShape 2.6.0 can omit relative source paths when scripts save linked files.
+The [upstream fix](https://github.com/richiewillmott/FreeShape/pull/63) covers
+saved assembly and drawing links.
 
 ## Development
 

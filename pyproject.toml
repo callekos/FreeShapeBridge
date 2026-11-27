@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "freeshape-bridge"
 version = "0.1.0"
-description = "GABP tools for the active FreeShape Part Studio"
+description = "GABP tools for FreeShape Part Studios, assemblies, and drawings"
 requires-python = ">=3.10"
 readme = "README.md"
 license = "MIT"
