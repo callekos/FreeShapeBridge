@@ -190,6 +190,39 @@ def test_gabs_launch_and_edit(tmp_path):
             assert undo_import["parts"] == reverted["parts"]
             undone = tool("freeshape_document_undo", document_id=document_id)
             assert {part["id"] for part in undone["parts"]} == {part["id"] for part in updated["parts"]}
+            created = tool("freeshape_feature_add_extrusion", document_id=document_id,
+                           sketch_id=rectangle["feature_id"], depth="#bridge_depth")
+            solid = next(part for part in created["parts"] if part["id"] not in
+                         {existing["id"] for existing in undone["parts"]})
+            drawing = tool("freeshape_drawing_create", filename="bracket.fshape", part_id=solid["id"])
+            drawing_id = drawing["document_id"]
+            view = tool("freeshape_drawing_add_base_view", document_id=drawing_id, orientation="Top",
+                        paper_x_mm=100, paper_y_mm=100, revision=drawing["revision"])
+            dimension = tool("freeshape_drawing_dimension_span", document_id=drawing_id,
+                             view_id=view["view_id"], axis="horizontal", revision=view["revision"])
+            assert dimension["measurement_mm"] == pytest.approx(20)
+            tool("freeshape_drawing_export_dxf", document_id=drawing_id, filename="solid.dxf",
+                 revision=dimension["revision"])
+            import ezdxf
+
+            entities = ezdxf.readfile(tmp_path / "solid.dxf").modelspace()
+            [dim] = entities.query("DIMENSION")
+            assert dim.get_measurement() * dim.override().get("dimlfac", 1) == pytest.approx(20)
+            assert dim.dxf.layer == "DIM"
+            lines = entities.query('LINE[layer=="VISIBLE"]')
+            assert len(lines) == 4
+            lengths = sorted((line.dxf.end - line.dxf.start).magnitude for line in lines)
+            assert lengths == pytest.approx([10, 10, 20, 20])
+            assert not entities.query('LWPOLYLINE[layer=="VISIBLE"]')
+            exported = (tmp_path / "solid.dxf").read_bytes()
+            for filename, revision in (("solid.dxf", dimension["revision"]), ("stale.dxf", view["revision"])):
+                rejected = rpc("tools/call", {
+                    "name": "freeshape_drawing_export_dxf",
+                    "arguments": {"document_id": drawing_id, "filename": filename, "revision": revision},
+                })
+                assert rejected["isError"], rejected
+            assert (tmp_path / "solid.dxf").read_bytes() == exported
+            assert not (tmp_path / "stale.dxf").exists()
             assembly = tool("freeshape_assembly_open", filename="hinge.fasm")
             assert not assembly["errors"]
             assert len(assembly["instances"]) == 3 and len(assembly["mates"]) == 2

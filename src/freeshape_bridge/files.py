@@ -73,18 +73,22 @@ def export_part(doc, part_id, filename):
     if part is None:
         raise ToolError("Select an existing part.")
     exporter = K.export_stl if path.suffix.lower() == ".stl" else K.export_step
+    publish_new(path, lambda temporary: exporter([part.shape], temporary))
+    return {"filename": path.name, "part_id": part.id}
+
+
+def publish_new(path, write):
     try:
         with TemporaryDirectory(dir=path.parent) as staging:
             temporary = Path(staging) / path.name
-            exporter([part.shape], temporary)
+            write(temporary)
             with temporary.open("rb+") as stream:
                 os.fsync(stream.fileno())
             os.link(temporary, path)
     except FileExistsError:
         raise ToolError("An export with that filename already exists.") from None
     except (OSError, K.KernelError) as error:
-        raise ToolError(f"FreeShape could not export the part: {error}") from None
-    return {"filename": path.name, "part_id": part.id}
+        raise ToolError(f"FreeShape could not export the file: {error}") from None
 
 
 def read_step(filename):

@@ -10,7 +10,7 @@ from freeshape.document import Document
 from freeshape.sketch import ORIGIN, Sketch
 from lib_gab import Tool, ToolError
 
-from . import assemblies, files
+from . import assemblies, drawings, files
 
 
 def _schema(**properties):
@@ -294,4 +294,45 @@ def register_tools(server, window, dispatch):
         assemblies.turn_revolute, select=assemblies.active, describe=assemblies.describe,
         mate_id={"type": "string"}, degrees={"type": "number", "minimum": -360, "maximum": 360},
         revision={"type": "string"},
+    )
+
+    def create_drawing(args):
+        if set(args) != {"filename", "part_id"}:
+            raise ToolError("Provide the Part Studio filename and part ID.")
+
+        def on_main_thread():
+            _require_idle(window)
+            return drawings.create(window, **args)
+
+        return dispatch(on_main_thread)
+
+    def inspect_drawing(args):
+        if args:
+            raise ToolError("This tool takes no arguments.")
+        return dispatch(lambda: drawings.describe(window))
+
+    server.register_tool(Tool(
+        "drawing/create", "Create a drawing of one part from a saved Part Studio.",
+        _schema(filename={"type": "string"}, part_id={"type": "string"}), create_drawing,
+    ))
+    server.register_tool(Tool("drawing/inspect", "Inspect the active drawing and its dimensions.",
+                              _schema(), inspect_drawing))
+    _register_document_tool(
+        server, window, dispatch, "drawing/add_base_view",
+        "Add a standard view at the given paper coordinates in mm.",
+        drawings.add_base_view, select=drawings.active, describe=drawings.describe,
+        orientation={"type": "string", "enum": list(drawings.ORIENTATIONS)},
+        paper_x_mm={"type": "number"}, paper_y_mm={"type": "number"}, revision={"type": "string"},
+    )
+    _register_document_tool(
+        server, window, dispatch, "drawing/dimension_span",
+        "Measure the horizontal or vertical span between extreme model vertices in a base view.",
+        drawings.dimension_span, select=drawings.active, describe=drawings.describe,
+        view_id={"type": "string"}, axis={"type": "string", "enum": ["horizontal", "vertical"]},
+        revision={"type": "string"},
+    )
+    _register_document_tool(
+        server, window, dispatch, "drawing/export_dxf",
+        "Export the exact geometry and dimensions of the drawing to a new DXF.",
+        drawings.write_dxf, select=drawings.active, filename={"type": "string"}, revision={"type": "string"},
     )

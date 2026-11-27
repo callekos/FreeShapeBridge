@@ -1,6 +1,6 @@
 # FreeShapeBridge
 
-FreeShapeBridge exposes the active Part Studio to GABS. It can inspect features
+FreeShapeBridge exposes Part Studios, assemblies, and drawings to GABS. It can inspect features
 and part volumes, create constrained rectangle sketches, and build a solid
 from a sketch with one closed region. Set extrusion depth directly or drive it
 with a named FreeShape variable. Edits use FreeShape's rebuild and undo.
@@ -58,6 +58,17 @@ inserts a linked Part Studio part. `assembly/fasten_origins` aligns
 an unmated instance to a fixed base using their local origins and axes.
 `assembly/turn_revolute` drives an existing hinge by a relative angle.
 `assembly/undo` uses FreeShape's assembly undo history.
+
+## Drawings
+
+Use `drawing/create` with a saved Part Studio filename and a part ID.
+`drawing/add_base_view` places a Front, Top, or Right view on the sheet.
+`drawing/dimension_span` adds a dimension between the extreme vertices of
+a base view in the chosen direction. Use the latest drawing revision for
+each operation.
+
+`drawing/export_dxf` writes a new DXF with exact view geometry and editable
+dimensions. It refuses missing model geometry and lost dimension endpoints.
 
 ## Development
 
