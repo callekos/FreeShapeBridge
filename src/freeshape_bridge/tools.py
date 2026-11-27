@@ -392,3 +392,45 @@ def register_tools(server, window, dispatch):
         spacing_mm={"type": "number", "minimum": 0}, margin_mm={"type": "number", "minimum": 0},
         filename={"type": "string"},
     )
+
+    def save_assembly(doc, filename, disk_revision, revision):
+        assemblies.validate_save(window, doc, revision)
+        return save(doc, filename, disk_revision)
+
+    _register_document_tool(
+        server, window, dispatch, "assembly/backing_file",
+        "Read the filename and disk revision for the active assembly.",
+        files.backing_file, select=assemblies.active,
+    )
+    _register_document_tool(
+        server, window, dispatch, "assembly/save",
+        "Save the active assembly if its model and backing file still match the supplied revisions.",
+        save_assembly, select=assemblies.active, describe=assemblies.describe,
+        filename={"type": "string"}, disk_revision={"type": "string"}, revision={"type": "string"},
+    )
+
+    def open_drawing(args):
+        if set(args) != {"filename"}:
+            raise ToolError("Provide the drawing filename.")
+
+        def on_main_thread():
+            _require_idle(window)
+            return drawings.open_file(window, args["filename"])
+
+        return dispatch(on_main_thread)
+
+    def save_drawing(doc, filename, revision):
+        result = drawings.save_new(window, doc, filename, revision)
+        window._drop_autosave(doc)
+        return result
+
+    server.register_tool(Tool(
+        "drawing/open", "Open a drawing with a linked Part Studio in the bridge directory.",
+        _schema(filename={"type": "string"}), open_drawing,
+    ))
+    _register_document_tool(
+        server, window, dispatch, "drawing/save_new",
+        "Save an untitled drawing to a new file in the bridge directory.",
+        save_drawing, select=drawings.active, describe=drawings.describe,
+        filename={"type": "string"}, revision={"type": "string"},
+    )

@@ -57,7 +57,9 @@ Use the latest assembly revision for each edit. `assembly/insert_part`
 inserts a linked Part Studio part. `assembly/fasten_origins` aligns
 an unmated instance to a fixed base using their local origins and axes.
 `assembly/turn_revolute` drives an existing hinge by a relative angle.
-`assembly/undo` uses FreeShape's assembly undo history.
+`assembly/undo` uses FreeShape's assembly undo history. For an existing
+assembly, pass the current assembly revision and the values from
+`assembly/backing_file` to `assembly/save`. Save the linked Part Studios first.
 
 ## Drawings
 
@@ -69,6 +71,8 @@ each operation.
 
 `drawing/export_dxf` writes a new DXF with exact view geometry and editable
 dimensions. It refuses missing model geometry and lost dimension endpoints.
+Save the linked Part Studio before using `drawing/save_new` to write a
+new `.fdwg`. Use `drawing/open` to open the saved drawing.
 
 ## Sheet metal
 

@@ -1,6 +1,8 @@
 """Create linked drawings and publish exact DXF views."""
 
 from hashlib import sha256
+import json
+from pathlib import Path
 from uuid import uuid4
 
 import ezdxf
@@ -9,7 +11,7 @@ from freeshape import kernel as K
 from freeshape.drawing import DIRECTIONS, DrawingDoc, export_dxf
 from lib_gab import ToolError
 
-from .files import publish_new, workspace_file
+from .files import linked_path, publish_new, workspace_file
 
 ORIENTATIONS = ("Front", "Top", "Right")
 
@@ -31,6 +33,7 @@ def describe(window):
     return {
         "document_id": doc.uid, "name": doc.name, "revision": _revision(doc),
         "dirty": doc.dirty, "error": doc.error,
+        "filename": Path(doc.path).name if doc.path else None,
         "views": [{"id": view["id"], "type": view["type"]} for view in doc.views],
         "dimensions": [{"id": annot["id"], "view_id": annot["view"],
                         "measurement_mm": float(geometry[2])}
@@ -143,3 +146,56 @@ def write_dxf(doc, filename, revision):
 
     publish_new(path, write)
     return {"filename": path.name}
+
+def open_file(window, filename):
+    path = workspace_file(filename, {".fdwg"})
+    for doc in window.docs.values():
+        if doc.path and Path(doc.path).resolve() == path:
+            window.tabs.setCurrentIndex(window._tab_index(doc))
+            return describe(window)
+    try:
+        with path.open() as stream:
+            data = json.load(stream)
+        source = data.get("source") or {}
+        if source.get("kind") != "studio":
+            raise ToolError("Open a drawing linked to a Part Studio in the bridge directory.")
+        canonical = linked_path(source, path, ".fshape")
+        studio = window.studio_by_uid(None, str(canonical), load=True)
+        if studio is None:
+            raise ToolError("The linked Part Studio could not be opened.")
+        if window.studio_by_uid(studio.uid, str(canonical), load=True) is not studio:
+            raise ToolError("Close the other open copy of the linked Part Studio.")
+        source.update(path=str(canonical), relpath=canonical.name, uid=studio.uid)
+        doc = DrawingDoc.from_dict(data, str(path), resolver=window._resolve_drawing_source)
+    except ToolError:
+        raise
+    except (OSError, ValueError, KeyError, K.KernelError) as error:
+        raise ToolError(f"Could not open the drawing: {error}") from None
+    _require_model(doc)
+    window._open_in_tab(doc)
+    return describe(window)
+
+
+def save_new(window, doc, filename, revision):
+    _require_current(doc, revision)
+    if doc.path:
+        raise ToolError("This drawing already has a backing file.")
+    target = workspace_file(filename, {".fdwg"})
+    canonical = linked_path({"path": doc.source.get("path")}, target, ".fshape")
+    studio = window.studio_by_uid(None, str(canonical), load=True)
+    if not canonical.is_file() or studio is None or studio.dirty:
+        raise ToolError("Save the linked Part Studio before saving this drawing.")
+
+    def write(temporary):
+        doc.path = str(target)
+        try:
+            payload = doc.to_json()
+        finally:
+            doc.path = None
+        temporary.write_text(payload, encoding="utf-8")
+
+    publish_new(target, write)
+    doc.path = str(target)
+    doc.dirty = False
+    doc.notify()
+    return {"filename": target.name}

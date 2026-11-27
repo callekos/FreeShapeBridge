@@ -250,6 +250,8 @@ def test_gabs_launch_and_edit(tmp_path):
             })
             assert rejected["isError"], rejected
             assert not (tmp_path / "too-small.dxf").exists()
+            studio_file = tool("freeshape_document_backing_file", document_id=document_id)
+            tool("freeshape_document_save", document_id=document_id, **studio_file)
             drawing = tool("freeshape_drawing_create", filename="bracket.fshape", part_id=solid["id"])
             drawing_id = drawing["document_id"]
             view = tool("freeshape_drawing_add_base_view", document_id=drawing_id, orientation="Top",
@@ -279,6 +281,38 @@ def test_gabs_launch_and_edit(tmp_path):
                 assert rejected["isError"], rejected
             assert (tmp_path / "solid.dxf").read_bytes() == exported
             assert not (tmp_path / "stale.dxf").exists()
+            occupied_drawing = tmp_path / "occupied.fdwg"
+            occupied_drawing.write_bytes(b"keep this")
+            rejected = rpc("tools/call", {
+                "name": "freeshape_drawing_save_new",
+                "arguments": {"document_id": drawing_id, "filename": occupied_drawing.name,
+                              "revision": dimension["revision"]},
+            })
+            assert rejected["isError"] and occupied_drawing.read_bytes() == b"keep this"
+            after_rejection = tool("freeshape_drawing_inspect")
+            assert after_rejection["dirty"] and after_rejection["filename"] is None
+            saved_drawing = tool("freeshape_drawing_save_new", document_id=drawing_id,
+                                 filename="solid.fdwg", revision=dimension["revision"])
+            assert not saved_drawing["dirty"]
+            persisted_drawing = json.loads((tmp_path / "solid.fdwg").read_text())
+            assert persisted_drawing["source"]["relpath"] == "bracket.fshape"
+            from freeshape.drawing import DrawingDoc
+
+            saved_studio = Document.load(str(studio))
+            reopened_from_disk = DrawingDoc.load(
+                str(tmp_path / "solid.fdwg"), resolver=lambda source: saved_studio.state.parts[source["part"]].shape,
+            )
+            assert reopened_from_disk.error is None
+            [annotation] = reopened_from_disk.annots
+            assert annotation["id"] == dimension["dimension_id"]
+            assert not annotation["a"].get("lost") and not annotation["b"].get("lost")
+            assert reopened_from_disk.dim_geometry(annotation)[2] == pytest.approx(20)
+            shutil.copy(tmp_path / "solid.fdwg", tmp_path / "reopen.fdwg")
+            reopened_drawing = tool("freeshape_drawing_open", filename="reopen.fdwg")
+            assert reopened_drawing["error"] is None
+            assert reopened_drawing["views"] == dimension["views"]
+            assert reopened_drawing["dimensions"] == dimension["dimensions"]
+            assert reopened_drawing["revision"] != saved_drawing["revision"]
             assembly = tool("freeshape_assembly_open", filename="hinge.fasm")
             assert not assembly["errors"]
             assert len(assembly["instances"]) == 3 and len(assembly["mates"]) == 2
@@ -334,6 +368,26 @@ def test_gabs_launch_and_edit(tmp_path):
             assert np.trace(driven_pose @ previous_pose.T) == pytest.approx(1 + 2 * np.cos(np.pi / 6))
             reset = tool("freeshape_assembly_undo", document_id=asm_id, revision=driven["revision"])
             assert reset["instances"] == undone_mate["instances"]
+            backing = tool("freeshape_assembly_backing_file", document_id=asm_id)
+            saved_assembly = tool("freeshape_assembly_save", document_id=asm_id,
+                                  revision=reset["revision"], **backing)
+            assert not saved_assembly["dirty"]
+            from freeshape.assembly import AssemblyDoc
+
+            persisted_assembly = json.loads((tmp_path / "hinge.fasm").read_text())
+            assert len(persisted_assembly["instances"]) == 4
+            for instance in persisted_assembly["instances"]:
+                assert instance["source"]["relpath"] == "hinge_parts.fshape"
+            linked_studio = Document.load(str(tmp_path / "hinge_parts.fshape"))
+            reloaded_assembly = AssemblyDoc.load(
+                str(tmp_path / "hinge.fasm"),
+                resolver=lambda source: linked_studio.state.parts[linked_studio.part_id(source["part"])],
+            )
+            assert not reloaded_assembly.errors and reloaded_assembly.bom() == saved_assembly["bom"]
+            assert {instance["id"]: instance["T"] for instance in reloaded_assembly.instances} == {
+                instance["id"]: instance["transform"] for instance in saved_assembly["instances"]
+            }
+            assert reloaded_assembly.dof == saved_assembly["degrees_of_freedom"]
             assert settings.is_file(), "FreeShape settings escaped isolation"
         finally:
             try:

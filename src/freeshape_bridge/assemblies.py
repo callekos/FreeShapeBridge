@@ -10,7 +10,7 @@ from freeshape import kernel as K
 from freeshape.assembly import AssemblyDoc
 from lib_gab import ToolError
 
-from .files import workspace_file
+from .files import linked_path, workspace_file
 
 
 def active(window):
@@ -68,15 +68,7 @@ def open_file(window, filename):
             source = instance["source"]
             if source.get("kind") != "studio":
                 continue
-            raw = source.get("relpath") or source.get("path")
-            if not isinstance(raw, str) or not raw:
-                raise ToolError("Each linked Part Studio needs a path in the bridge directory.")
-            linked = Path(raw)
-            if not linked.is_absolute():
-                linked = path.parent / linked
-            if linked.parent.resolve() != path.parent:
-                raise ToolError("A linked Part Studio is outside the bridge directory.")
-            canonical = workspace_file(linked.name, {".fshape"})
+            canonical = linked_path(source, path, ".fshape")
             source["path"] = str(canonical)
             source["relpath"] = canonical.name
             studio = window.studio_by_uid(None, str(canonical), load=True)
@@ -154,3 +146,20 @@ def turn_revolute(doc, mate_id, degrees, revision):
     doc.checkpoint()
     doc.turn_mate(mate_id, degrees=degrees)
     return {"mate_id": mate_id}
+
+def validate_save(window, doc, expected):
+    require_revision(doc, expected)
+    if doc.errors:
+        raise ToolError("Resolve assembly errors before saving through the bridge.")
+    owner = workspace_file(Path(doc.path).name, {".fasm"}) if doc.path else None
+    if owner is None:
+        raise ToolError("Save this assembly in FreeShape first.")
+    for instance in doc.instances:
+        source = instance["source"]
+        if source.get("kind") == "studio":
+            path = linked_path({"path": source.get("path")}, owner, ".fshape")
+            studio = window.studio_by_uid(None, str(path), load=True)
+            if not path.is_file() or studio is None or studio.dirty:
+                raise ToolError("Save the linked Part Studios before saving the assembly.")
+    for subassembly in doc.subs:
+        linked_path(subassembly["source"], owner, ".fasm")

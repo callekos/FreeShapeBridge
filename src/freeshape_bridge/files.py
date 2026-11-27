@@ -30,11 +30,24 @@ def workspace_file(filename, suffixes):
     return target
 
 
+def linked_path(source, owner, suffix):
+    raw = source.get("relpath") or source.get("path")
+    if not isinstance(raw, str) or not raw:
+        raise ToolError("The linked model needs a path in the bridge directory.")
+    linked = Path(raw)
+    if not linked.is_absolute():
+        linked = owner.parent / linked
+    if linked.parent.resolve() != owner.parent:
+        raise ToolError("A linked model is outside the bridge directory.")
+    return workspace_file(linked.name, {suffix})
+
+
 def _document_file(doc):
     if not doc.path:
         raise ToolError("Save this document in FreeShape before saving it through the bridge.")
     path = Path(doc.path)
-    target = workspace_file(path.name, {".fshape"})
+    suffix = {"studio": ".fshape", "assembly": ".fasm", "drawing": ".fdwg"}[doc.kind]
+    target = workspace_file(path.name, {suffix})
     if path.parent.resolve() != target.parent or not target.is_file():
         raise ToolError("The active document must be an existing file in the bridge directory.")
     return target
