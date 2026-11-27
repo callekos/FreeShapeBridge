@@ -564,9 +564,75 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
             assert not bevel["errors"]
             assert next(part for part in bevel["parts"] if part["id"] == plugin_part["id"])[
                 "volume_mm3"] == pytest.approx(4752)
+            _verify_phone_stand(tool, rpc, tmp_path)
             assert settings.is_file(), "FreeShape settings escaped isolation"
         finally:
             try:
                 rpc("tools/call", {"name": "games_kill", "arguments": {"gameId": "freeshape"}})
             finally:
                 gabs.terminate()
+
+
+def _verify_phone_stand(tool, rpc, tmp_path):
+    from math import atan2, cos, degrees, radians, sin
+    from freeshape.document import Document
+
+    path = tmp_path / "phone-stand.fshape"
+    Document().save(str(path))
+    opened = tool("freeshape_document_open_studio", filename=path.name)
+    doc_id = opened["document_id"]
+    a = radians(65)
+    dx, dy = 65 * cos(a), 65 * sin(a)
+    points = [[0, 0], [80, 0], [80, 5], [46, 5], [46 + dx, 5 + dy],
+              [40 + dx, 5 + dy], [40, 5], [6, 5], [6, 10], [0, 10]]
+    sketch = tool("freeshape_sketch_add_polygon", document_id=doc_id, plane="Top",
+                  points_mm=points, fixed_vertices=[0, 1, 2, 3, 6, 7, 8, 9],
+                  constraints=[{"type": "length", "edges": [3], "value": 65},
+                               {"type": "angle", "edges": [0, 3], "value": 65},
+                               {"type": "parallel", "edges": [3, 5]},
+                               {"type": "equal", "edges": [3, 5]}])
+    assert sketch["degrees_of_freedom"] == 0
+    assert sketch["regions"][0]["area_mm2"] == pytest.approx(430 + 6 * 65 * sin(a))
+    dimension_id = next(item["id"] for item in sketch["constraints"] if item["type"] == "angle")
+    extruded = tool("freeshape_feature_add_extrusion", document_id=doc_id,
+                    sketch_id=sketch["feature_id"], depth=50)
+    [part] = extruded["parts"]
+    assert part["volume_mm3"] == pytest.approx(50 * (430 + 6 * 65 * sin(a)))
+    listed = tool("freeshape_geometry_list_edges", document_id=doc_id, part_id=part["id"])
+    edge = next(item for item in listed["edges"] if item["length_mm"] == pytest.approx(50)
+                and item["convex"] and all(point[:2] == pytest.approx([0, 0])
+                                           for point in item.get("endpoints_mm", []) or [[1, 1]]))
+    invalid = rpc("tools/call", {
+        "name": "freeshape_feature_add_fillet",
+        "arguments": {"document_id": doc_id, "part_id": part["id"], "edge_ids": [edge["edge_id"]], "radius_mm": 100},
+    })
+    assert invalid["isError"]
+    rounded = tool("freeshape_feature_add_fillet", document_id=doc_id, part_id=part["id"],
+                   edge_ids=[edge["edge_id"]], radius_mm=2)
+    assert not rounded["errors"]
+
+    changed = tool("freeshape_sketch_set_angle", document_id=doc_id, sketch_id=sketch["feature_id"],
+                   constraint_id=dimension_id, angle_degrees=55)
+    assert not changed["errors"] and changed["sketch"]["degrees_of_freedom"] == 0
+    assert len(changed["sketch"]["regions"]) == 1
+    assert rounded["feature_id"] in {item["id"] for item in changed["features"]}
+    tip = changed["sketch"]["points_mm"][4]
+    assert degrees(atan2(tip[1] - 5, tip[0] - 46)) == pytest.approx(55, abs=1e-5)
+    expected = 50 * (430 + 6 * 65 * sin(radians(55)) - (4 - pi))
+    assert changed["parts"][0]["volume_mm3"] == pytest.approx(expected, abs=1e-3)
+    current_edges = tool("freeshape_geometry_list_edges", document_id=doc_id, part_id=part["id"])
+    rounds = [edge for edge in current_edges["edges"] if edge.get("radius_mm") == pytest.approx(2)]
+    assert len(rounds) == 2
+    assert all(edge["circle_centre_mm"][:2] == pytest.approx([2, 2]) for edge in rounds)
+    saved_revision = tool("freeshape_document_backing_file", document_id=doc_id)
+    tool("freeshape_document_save", document_id=doc_id, **saved_revision)
+    from freeshape import kernel as K
+
+    saved = Document.load(str(path))
+    assert not saved.errors
+    assert K.volume(saved.state.parts[part["id"]].shape) == pytest.approx(expected, abs=1e-3)
+    [saved_angle] = [constraint for constraint in saved.feature(sketch["feature_id"])["params"]["sketch"][
+        "constraints"] if constraint["id"] == dimension_id]
+    assert saved_angle["value"] == 55
+    undone = tool("freeshape_document_undo", document_id=doc_id)
+    assert undone["parts"] == rounded["parts"]

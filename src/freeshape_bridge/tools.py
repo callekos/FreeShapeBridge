@@ -10,7 +10,7 @@ from freeshape.document import Document
 from freeshape.sketch import ORIGIN, Sketch
 from lib_gab import Tool, ToolError
 
-from . import assemblies, drawings, files, geometry, plugin_features, project_script, sheets, studios
+from . import assemblies, drawings, files, geometry, plugin_features, polygons, project_script, sheets, studios
 
 
 def _schema(**properties):
@@ -87,8 +87,8 @@ def _add_feature(doc, kind, /, **params):
     state, error = doc.preview(feature, index)
     if error:
         raise ToolError(error)
-    if kind == "sketch" and not state.sketches[feature["id"]].regions:
-        raise ToolError("The sketch did not produce a closed region.")
+    if kind == "sketch" and len(state.sketches[feature["id"]].regions) != 1:
+        raise ToolError("The sketch must produce one closed region.")
     doc.add_feature(feature, index)
     return feature["id"]
 
@@ -144,17 +144,26 @@ def _set_variable(doc, feature_id, expression):
     effective = doc._configured(feature, doc._config_row())
     if effective.get("suppressed") or effective["params"]["expr"] != expression:
         raise ToolError("The active configuration suppresses or overrides this variable.")
-    features = list(doc.features)
-    features[index] = feature
-    errors = {}
-    doc.compute(features, doc.active_count(), errors)
-    for failed_id, error in errors.items():
-        if failed_id == feature_id or error != doc.errors.get(failed_id):
-            raise ToolError(f"{failed_id}: {error}")
-    doc.replace_feature(feature)
+    _replace_checked(doc, index, feature)
     name = str(feature["params"]["name"]).strip().lstrip("#")
     return {"feature_id": feature_id, "value": doc.state.vars[name]}
 
+
+
+def _replace_checked(doc, index, feature, *, require_one_region=False):
+    feature_id = feature["id"]
+    features = list(doc.features)
+    features[index] = feature
+    errors = {}
+    state = doc.compute(features, doc.active_count(), errors)
+    for failed_id, error in errors.items():
+        if failed_id == feature_id or error != doc.errors.get(failed_id):
+            raise ToolError(f"{failed_id}: {error}")
+    if require_one_region:
+        result = state.sketches.get(feature_id)
+        if result is None or len(result.regions) != 1:
+            raise ToolError("The edited sketch must still have one closed region.")
+    doc.replace_feature(feature)
 
 def _extrusion(doc, sketch_id, depth):
     if not isinstance(sketch_id, str):
@@ -536,4 +545,39 @@ def register_tools(server, window, dispatch):
         "Export the active document and its open linked documents as a new Python project script.",
         lambda doc, filename: project_script.export(window, doc, filename),
         select=active_project_document, filename={"type": "string"},
+    )
+
+    def polygon(doc, plane, points_mm, fixed_vertices, constraints):
+        if plane not in ("Top", "Front", "Right"):
+            raise ToolError("Choose Top, Front, or Right.")
+        sketch = polygons.create(points_mm, fixed_vertices, constraints)
+        feature_id = _add_feature(doc, "sketch", plane={"kind": "std", "name": plane}, sketch=sketch.to_dict())
+        return {"feature_id": feature_id, **polygons.describe(sketch, doc.state.sketches[feature_id])}
+
+    def set_sketch_angle(doc, sketch_id, constraint_id, angle_degrees):
+        if doc.rollback is not None:
+            raise ToolError("Restore the end of the feature history before changing the sketch.")
+        index = doc.feature_index(sketch_id)
+        if index is None or index >= doc.active_count() or sketch_id not in doc.state.sketches:
+            raise ToolError("Select an active sketch.")
+        feature = deepcopy(doc.features[index])
+        sketch = Sketch.from_dict(feature["params"]["sketch"])
+        polygons.set_angle(sketch, constraint_id, angle_degrees)
+        feature["params"]["sketch"] = sketch.to_dict()
+        _replace_checked(doc, index, feature, require_one_region=True)
+        return {"sketch": polygons.describe(sketch, doc.state.sketches[sketch_id])}
+
+    _register_document_tool(
+        server, window, dispatch, "sketch/add_polygon",
+        "Create a closed line profile with optional fixed vertices and geometric constraints. Indices start at zero.",
+        polygon, plane={"type": "string", "enum": ["Top", "Front", "Right"]},
+        points_mm={"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
+        fixed_vertices={"type": "array", "items": {"type": "integer"}},
+        constraints={"type": "array", "items": {"type": "object"}},
+    )
+    _register_document_tool(
+        server, window, dispatch, "sketch/set_angle",
+        "Change an angle dimension, solve its sketch, and rebuild dependent features.",
+        set_sketch_angle, describe=_inspect, sketch_id={"type": "string"},
+        constraint_id={"type": "string"}, angle_degrees={"type": "number"},
     )

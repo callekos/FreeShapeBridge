@@ -31,6 +31,15 @@ the variable with `feature/set_variable` to rebuild the dependent geometry.
 `document/undo` undoes the latest edit in the active Part Studio, including
 edits made in the desktop UI.
 
+## Polygon sketches
+
+Use `sketch/add_polygon` for one closed side profile on Top, Front, or Right.
+Vertex and edge indices start at zero. Edge `i` runs from vertex `i` to the
+next vertex. Fix selected vertices and add length, angle, parallel, or equal
+constraints. Angles are measured between the directed edges in degrees.
+Use `sketch/set_angle` with the returned constraint ID. FreeShape solves the
+sketch and checks the downstream rebuild before committing the edit.
+
 ## Solid edges
 
 Use `geometry/list_edges` to select edges on a single solid. It returns

@@ -40,6 +40,7 @@ def list_edges(doc, part_id):
             item["endpoints_mm"] = [info["p0"], info["p1"]]
         if "r" in info:
             item["radius_mm"] = info["r"]
+            item["circle_centre_mm"] = info["center"]
         result.append(item)
     doc._bridge_edge_selection = (part.id, part.shape, doc.active_config(), selected)
     return {"part_id": part.id, "edges": result}
