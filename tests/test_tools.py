@@ -47,3 +47,14 @@ def test_document_and_ui_guards(studio):
     window.mode = "sketch"
     with pytest.raises(ToolError, match="current FreeShape edit"):
         _set_extrusion_depth(window, args)
+
+
+def test_depth_edit_preserves_expression(studio):
+    window, args = studio
+    feature = window.doc.feature(args["feature_id"])
+    feature["params"]["depth"] = "20 mm * 2"
+    window.doc.rebuild()
+    before = _inspect(window)
+    with pytest.raises(ToolError, match="expression"):
+        _set_extrusion_depth(window, args)
+    assert _inspect(window) == before

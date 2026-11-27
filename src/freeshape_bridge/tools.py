@@ -3,6 +3,8 @@
 from copy import deepcopy
 from math import isfinite
 
+from PySide6.QtWidgets import QApplication
+
 from freeshape.document import Document
 from lib_gab import Tool, ToolError
 
@@ -42,7 +44,7 @@ def _set_extrusion_depth(window, args):
         raise ToolError("Provide document_id, feature_id, and depth_mm.")
     if doc.uid != args["document_id"]:
         raise ToolError("The active document changed. Inspect it again.")
-    if window.mode != "idle":
+    if window.mode != "idle" or QApplication.activeModalWidget() is not None:
         raise ToolError("Finish the current FreeShape edit first.")
     depth = args["depth_mm"]
     if type(depth) not in (float, int) or not 0 < depth <= 1e9 or not isfinite(depth):
@@ -56,6 +58,8 @@ def _set_extrusion_depth(window, args):
     if (feature["type"] != "extrude" or effective.get("suppressed")
             or params.get("end", "blind") not in {"blind", "symmetric"}):
         raise ToolError("Select an active, unsuppressed blind or symmetric extrusion.")
+    if isinstance(params.get("depth"), str):
+        raise ToolError("This extrusion depth uses an expression. Edit the expression in FreeShape.")
     params["depth"] = depth
     doc.replace_feature(feature)
     return _inspect(window)

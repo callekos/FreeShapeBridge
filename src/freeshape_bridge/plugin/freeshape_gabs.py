@@ -1,13 +1,17 @@
 """Expose the active Part Studio to GABS."""
 
 from concurrent.futures import Future, TimeoutError
+import logging
+import os
 
-from PySide6.QtCore import QObject, Qt, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import QApplication
 
 import freeshape
 from freeshape_bridge.tools import register_tools
 from lib_gab import Server, ToolError
+
+_LOG = logging.getLogger(__name__)
 
 
 class Dispatcher(QObject):
@@ -91,7 +95,28 @@ def stop(ctx):
     window.status.showMessage("The GABS bridge is stopped.", 6000)
 
 
+def _autostart():
+    from freeshape.ui.mainwindow import MainWindow
+
+    windows = [window for window in QApplication.topLevelWidgets()
+               if isinstance(window, MainWindow)]
+    if len(windows) != 1:
+        _LOG.error("FreeShape bridge needs one main window. Start it from the Plugins menu.")
+        return
+    window = windows[0]
+    if getattr(window, "_freeshape_gabs_bridge", None) is not None:
+        return
+    try:
+        window._freeshape_gabs_bridge = Bridge(window)
+    except (KeyError, ValueError, OSError):
+        _LOG.exception("Could not start the FreeShape bridge")
+
+
 def register(api):
     api.info(name="FreeShape GABS bridge", version="0.1.0")
     api.add_command("Start GABS bridge", start)
     api.add_command("Stop GABS bridge", stop)
+    if (os.environ.get("FREESHAPE_GABS_AUTOSTART") == "1"
+            and os.environ.get("GABP_SERVER_PORT") and os.environ.get("GABP_TOKEN")
+            and QApplication.instance() is not None):
+        QTimer.singleShot(0, _autostart)
