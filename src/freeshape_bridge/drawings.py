@@ -11,7 +11,7 @@ from freeshape import kernel as K
 from freeshape.drawing import DIRECTIONS, DrawingDoc, export_dxf
 from lib_gab import ToolError
 
-from .files import linked_path, publish_new, workspace_file
+from .files import linked_path, publish_new, studio_link_lookup, workspace_file
 
 ORIENTATIONS = ("Front", "Top", "Right")
 
@@ -159,7 +159,8 @@ def open_file(window, filename):
         source = data.get("source") or {}
         if source.get("kind") != "studio":
             raise ToolError("Open a drawing linked to a Part Studio in the bridge directory.")
-        canonical = linked_path(source, path, ".fshape")
+        lookup = studio_link_lookup(path)
+        canonical = linked_path(source, path, ".fshape", studio_lookup=lookup)
         studio = window.studio_by_uid(None, str(canonical), load=True)
         if studio is None:
             raise ToolError("The linked Part Studio could not be opened.")

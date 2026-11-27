@@ -160,8 +160,10 @@ and the project documents linked to it among the open tabs. Open the
 linked Part Studios before exporting an assembly or drawing. Use a new
 output directory if you run the generated script to write document files.
 FreeShape 2.6.0 can omit relative source paths when scripts save linked files.
-The [upstream fix](https://github.com/richiewillmott/FreeShape/pull/63) covers
-saved assembly and drawing links.
+The bridge can open those assemblies and Part Studio drawings when exactly
+one saved Part Studio in the bridge directory has the referenced ID.
+The [upstream fix](https://github.com/richiewillmott/FreeShape/pull/63) adds
+relative paths when FreeShape writes those files.
 
 ## Development
 

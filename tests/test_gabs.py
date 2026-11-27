@@ -572,6 +572,7 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
             assert next(part for part in bevel["parts"] if part["id"] == plugin_part["id"])[
                 "volume_mm3"] == pytest.approx(4752)
             _verify_phone_stand(tool, rpc, tmp_path)
+            _verify_script_saved_links(tool, rpc, tmp_path, portable_assembly, portable_script)
             assert settings.is_file(), "FreeShape settings escaped isolation"
         finally:
             try:
@@ -661,3 +662,50 @@ def _verify_phone_stand(tool, rpc, tmp_path):
     assert protective["name"] == f"Before restoring {latest['name']}"
     returned = tool("freeshape_history_restore", document_id=doc_id, version_id=protective["id"])
     assert returned["parts"] == rounded["parts"]
+
+def _verify_script_saved_links(tool, rpc, tmp_path, assembly_script, drawing_script):
+    from uuid import uuid4
+
+    from freeshape import script as FScript
+
+    for kind, script_path in (("assembly", assembly_script), ("drawing", drawing_script)):
+        text = script_path.read_text()
+        source_project = FScript.run_file(str(script_path))
+        for document in source_project.documents():
+            text = text.replace(document.uid, uuid4().hex)
+        portable = tmp_path / f"{kind}-roundtrip.py"
+        portable.write_text(text, encoding="utf-8")
+        workspace = FScript.run_file(str(portable))
+        assert not workspace.errors()
+        paths = workspace.save(str(tmp_path / f"{kind}-script-output"))
+        source, owner = (Path(path) for path in paths)
+        source = source.rename(tmp_path / f"{kind}-script-part.fshape")
+        owner = owner.rename(tmp_path / f"{kind}-script-owner{owner.suffix}")
+        contents = json.loads(owner.read_text())
+        links = [instance["source"] for instance in contents["instances"]] if kind == "assembly" else [contents["source"]]
+        for link in links:
+            link.pop("path", None)
+            link.pop("relpath", None)
+        owner.write_text(json.dumps(contents))
+        malformed = tmp_path / f"{kind}-script-malformed{owner.suffix}"
+        links[0]["path"] = ""
+        malformed.write_text(json.dumps(contents))
+        rejected = rpc("tools/call", {"name": f"freeshape_{kind}_open", "arguments": {"filename": malformed.name}})
+        assert rejected["isError"]
+        duplicate = tmp_path / f"{kind}-script-duplicate.fshape"
+        shutil.copy(source, duplicate)
+        rejected = rpc("tools/call", {"name": f"freeshape_{kind}_open", "arguments": {"filename": owner.name}})
+        assert rejected["isError"]
+        duplicate.rename(tmp_path / f"{kind}-script-output" / duplicate.name)
+        reopened = tool(f"freeshape_{kind}_open", filename=owner.name)
+        if kind == "assembly":
+            assert not reopened["errors"] and len(reopened["instances"]) == 4
+            assert sum(row["qty"] for row in reopened["bom"]) == 4
+            backing = tool("freeshape_assembly_backing_file", document_id=reopened["document_id"])
+            tool("freeshape_assembly_save", document_id=reopened["document_id"],
+                 revision=reopened["revision"], **backing)
+            saved_links = [item["source"] for item in json.loads(owner.read_text())["instances"]]
+            assert all(link["relpath"] == source.name for link in saved_links)
+        else:
+            assert reopened["error"] is None
+            assert reopened["dimensions"][0]["measurement_mm"] == pytest.approx(20)

@@ -1,6 +1,8 @@
 """File operations limited to the directory configured for this FreeShape session."""
 
+from functools import cache
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -30,8 +32,45 @@ def workspace_file(filename, suffixes):
     return target
 
 
-def linked_path(source, owner, suffix):
-    raw = source.get("relpath") or source.get("path")
+def studio_link_lookup(owner):
+    """Make a lazy UID lookup for one assembly or drawing open."""
+
+    @cache
+    def files_by_uid():
+        matches = {}
+        for candidate in owner.parent.iterdir():
+            if candidate.suffix.lower() != ".fshape" or candidate.is_symlink() or not candidate.is_file():
+                continue
+            try:
+                with candidate.open("rb") as stream:
+                    data = json.load(stream)
+            except (OSError, ValueError, RecursionError):
+                continue
+            if isinstance(data, dict) and data.get("format") == "freeshape":
+                uid = data.get("uid")
+                if isinstance(uid, str) and uid:
+                    matches.setdefault(uid, []).append(candidate)
+        return matches
+
+    def find(uid):
+        if not isinstance(uid, str) or not uid:
+            raise ToolError("The linked Part Studio has no file path or ID.")
+        matches = files_by_uid().get(uid, [])
+        if len(matches) > 1:
+            names = ", ".join(sorted(path.name for path in matches))
+            raise ToolError(f"Several Part Studio files have the link's ID: {names}.")
+        if not matches:
+            raise ToolError("No Part Studio file in the bridge directory has the link's ID.")
+        return matches[0]
+
+    return find
+
+
+def linked_path(source, owner, suffix, *, studio_lookup=None):
+    relpath, path = source.get("relpath"), source.get("path")
+    raw = relpath or path
+    if relpath is None and path is None and studio_lookup is not None and suffix == ".fshape":
+        return studio_lookup(source.get("uid"))
     if not isinstance(raw, str) or not raw:
         raise ToolError("The linked model needs a path in the bridge directory.")
     linked = Path(raw)

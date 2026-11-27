@@ -10,7 +10,7 @@ from freeshape import kernel as K
 from freeshape.assembly import AssemblyDoc
 from lib_gab import ToolError
 
-from .files import linked_path, workspace_file
+from .files import linked_path, studio_link_lookup, workspace_file
 
 
 def active(window):
@@ -64,11 +64,12 @@ def open_file(window, filename):
     try:
         with path.open() as stream:
             data = json.load(stream)
+        lookup = studio_link_lookup(path)
         for instance in data.get("instances", []):
             source = instance["source"]
             if source.get("kind") != "studio":
                 continue
-            canonical = linked_path(source, path, ".fshape")
+            canonical = linked_path(source, path, ".fshape", studio_lookup=lookup)
             source["path"] = str(canonical)
             source["relpath"] = canonical.name
             studio = window.studio_by_uid(None, str(canonical), load=True)
