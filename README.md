@@ -120,6 +120,13 @@ the FreeShape UI. Boolean features create new geometry by default. Pass
 FreeShape runs plugin code during rebuilds. Install plugins you trust in
 FreeShape before exposing the session through GABS.
 
+## Python project export
+
+`document/export_script` writes a new Python file for the active document
+and the project documents linked to it among the open tabs. Open the
+linked Part Studios before exporting an assembly or drawing. Use a new
+output directory if you run the generated script to write document files.
+
 ## Development
 
 Add tools in `src/freeshape_bridge/tools.py`. Dispatch all document access

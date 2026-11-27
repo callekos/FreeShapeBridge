@@ -10,7 +10,7 @@ from freeshape.document import Document
 from freeshape.sketch import ORIGIN, Sketch
 from lib_gab import Tool, ToolError
 
-from . import assemblies, drawings, files, geometry, plugin_features, sheets, studios
+from . import assemblies, drawings, files, geometry, plugin_features, project_script, sheets, studios
 
 
 def _schema(**properties):
@@ -524,4 +524,16 @@ def register_tools(server, window, dispatch):
         "Apply an equal-distance chamfer to edges from the most recent edge listing.",
         add_chamfer, describe=_inspect, part_id={"type": "string"}, edge_ids=edge_ids,
         distance_mm={"type": "number", "exclusiveMinimum": 0},
+    )
+
+    def active_project_document(window):
+        if window.doc is None:
+            raise ToolError("Open a FreeShape document.")
+        return window.doc
+
+    _register_document_tool(
+        server, window, dispatch, "document/export_script",
+        "Export the active document and its open linked documents as a new Python project script.",
+        lambda doc, filename: project_script.export(window, doc, filename),
+        select=active_project_document, filename={"type": "string"},
     )

@@ -108,7 +108,7 @@ def dimension_span(doc, view_id, axis, revision):
     lo_x, lo_y, hi_x, hi_y = doc.view_box(view)
     position = [(lo_x + hi_x) / 2, lo_y - 8] if index == 0 else [lo_x - 8, (lo_y + hi_y) / 2]
     annotation = {"type": "lin", "view": view_id, "a": endpoint(first), "b": endpoint(last),
-                  "orient": "h" if index == 0 else "v", "pos": position}
+                  "orient": "h" if index == 0 else "v", "pos": [float(value) for value in position]}
     value = float(doc.dim_geometry(annotation)[2])
     if value <= 1e-8:
         raise ToolError("The selected span has zero length.")

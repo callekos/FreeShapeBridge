@@ -282,6 +282,31 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
                 assert rejected["isError"], rejected
             assert (tmp_path / "solid.dxf").read_bytes() == exported
             assert not (tmp_path / "stale.dxf").exists()
+            script_path = tmp_path / "project.py"
+            export = tool("freeshape_document_export_script", document_id=drawing_id,
+                          filename=script_path.name)
+            assert set(export["document_kinds"]) == {"studio", "drawing"}
+            from freeshape import script as FScript
+
+            standalone = tmp_path / "standalone"
+            standalone.mkdir()
+            portable_script = standalone / "project.py"
+            shutil.copy(script_path, portable_script)
+            assert str(studio) not in portable_script.read_text()
+            rebuilt_project = FScript.run_file(str(portable_script))
+            assert not rebuilt_project.errors()
+            rebuilt_docs = {doc.kind: doc for doc in rebuilt_project.documents()}
+            assert set(rebuilt_docs) == {"studio", "drawing"}
+            rebuilt_drawing = rebuilt_docs["drawing"]
+            assert not rebuilt_drawing.error
+            assert K.volume(rebuilt_docs["studio"].state.parts[solid["id"]].shape) == pytest.approx(1600)
+            assert rebuilt_drawing.dim_geometry(rebuilt_drawing.annots[0])[2] == pytest.approx(20)
+            original_script = script_path.read_bytes()
+            rejected = rpc("tools/call", {
+                "name": "freeshape_document_export_script",
+                "arguments": {"document_id": drawing_id, "filename": script_path.name},
+            })
+            assert rejected["isError"] and script_path.read_bytes() == original_script
             occupied_drawing = tmp_path / "occupied.fdwg"
             occupied_drawing.write_bytes(b"keep this")
             rejected = rpc("tools/call", {
@@ -389,6 +414,19 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
                 instance["id"]: instance["transform"] for instance in saved_assembly["instances"]
             }
             assert reloaded_assembly.dof == saved_assembly["degrees_of_freedom"]
+            tool("freeshape_document_open_studio", filename="hinge_parts.fshape")
+            tool("freeshape_assembly_open", filename="hinge.fasm")
+            assembly_script = tool("freeshape_document_export_script", document_id=asm_id,
+                                   filename="hinge_project.py")
+            assert set(assembly_script["document_kinds"]) == {"studio", "assembly"}
+            portable_assembly = standalone / "hinge_project.py"
+            shutil.copy(tmp_path / "hinge_project.py", portable_assembly)
+            assert str(tmp_path / "hinge_parts.fshape") not in portable_assembly.read_text()
+            built_assembly = FScript.run_file(str(portable_assembly))
+            assert not built_assembly.errors()
+            rebuilt_assembly = next(doc for doc in built_assembly.documents() if doc.kind == "assembly")
+            assert rebuilt_assembly.bom() == saved_assembly["bom"]
+            assert rebuilt_assembly.dof == saved_assembly["degrees_of_freedom"]
             source = tool("freeshape_document_open_studio", filename="bracket.fshape")
             assert source["document_id"] == document_id
             rows = [{"name": "Short", "vars": {"bridge_depth": "8 mm"}},
