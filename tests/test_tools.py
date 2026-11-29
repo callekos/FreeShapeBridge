@@ -102,3 +102,19 @@ def test_circle_scoped_extrusion_and_native_hole():
     with pytest.raises(ToolError):
         _extrude_into_part(doc, miss["feature_id"], 8, "add", part_id)
     assert doc._snapshot() == before
+
+
+def test_scoped_cut_leaves_overlapping_neighbor_unchanged():
+    from math import pi
+    from freeshape import kernel as K
+    from freeshape_bridge.tools import _circle, _extrude_into_part, _extrusion, _rectangle
+
+    doc = Document()
+    sketch = _rectangle(doc, "Top", 20, 10)["feature_id"]
+    _extrusion(doc, sketch, 8)
+    _extrusion(doc, sketch, 8)
+    target, untouched = doc.state.parts
+    cut = _circle(doc, "Top", 5, 5, 4)["feature_id"]
+    _extrude_into_part(doc, cut, 4, "remove", target)
+    assert K.volume(doc.state.parts[target].shape) == pytest.approx(1600 - pi * 16)
+    assert K.volume(doc.state.parts[untouched].shape) == pytest.approx(1600)

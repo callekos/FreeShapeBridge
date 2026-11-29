@@ -1,5 +1,6 @@
 """Exercise the production app and GABS MCP client in isolated directories."""
 
+from contextlib import suppress
 import json
 from math import pi
 import os
@@ -81,8 +82,8 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
     responses = Queue()
     serial = 0
     with (tmp_path / "gabs.log").open("w") as log, subprocess.Popen(
-        [os.environ["FREESHAPE_TEST_GABS"], "--configDir", str(config_dir),
-         "--log-level", "error", "server", "stdio"],
+        [os.environ["FREESHAPE_TEST_GABS"], "server", "--configDir", str(config_dir),
+         "--log-level", "error"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True,
     ) as gabs:
         def read():
@@ -635,10 +636,14 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
             _verify_script_saved_links(tool, rpc, tmp_path, portable_assembly, portable_script)
             assert settings.is_file(), "FreeShape settings escaped isolation"
         finally:
-            try:
-                rpc("tools/call", {"name": "games_kill", "arguments": {"gameId": "freeshape"}})
-            finally:
-                gabs.terminate()
+            if gabs.poll() is None:
+                try:
+                    with suppress(OSError):
+                        rpc("tools/call", {"name": "games_kill", "arguments": {"gameId": "freeshape"}})
+                finally:
+                    gabs.terminate()
+            with suppress(OSError):
+                gabs.stdin.close()
 
 
 def _verify_phone_stand(tool, rpc, tmp_path):

@@ -43,6 +43,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python FreeShapeBridge/scripts/plugin_bundle.py (Get-Item wheels/freeshape_bridge-*.whl).FullName (Get-Item wheels/lib_gab-*.whl).FullName "$PWD/freeshape-gabs-plugin.zip"
       - name: Get released Windows apps
+        id: downloads
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -61,6 +62,7 @@ jobs:
           $env:FREESHAPE_TEST_ISOLATED = "1"
           runner-venv/Scripts/python.exe -m pytest -qs FreeShapeBridge/tests
       - name: Test plugin loading in released FreeShape.exe
+        if: ${{ !cancelled() && steps.downloads.outcome == 'success' }}
         shell: pwsh
         run: |
           $env:FREESHAPE_TEST_EXECUTABLE = (Get-ChildItem portable -Recurse -Filter FreeShape.exe | Select-Object -First 1).FullName
