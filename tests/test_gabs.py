@@ -106,7 +106,7 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
             send(method, params, serial)
             while True:
                 response = responses.get(timeout=30)
-                assert response is not None, (tmp_path / "gabs.log").read_text()
+                assert response is not None, (tmp_path / "gabs.log").read_text(encoding="utf-8")
                 if response.get("id") == serial:
                     assert "error" not in response, response
                     return response["result"]
@@ -123,8 +123,8 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
             start = tool("games_start", gameId="freeshape", timeout=15)
             runtime = config_dir / "freeshape" / "runtime.json"
             if os.name == "nt" and runtime.is_file():
-                tracked = json.loads(runtime.read_text())["gamePid"]
-                application = int((tmp_path / "freeshape-app.pid").read_text())
+                tracked = json.loads(runtime.read_text(encoding="utf-8"))["gamePid"]
+                application = int((tmp_path / "freeshape-app.pid").read_text(encoding="utf-8"))
                 print(f"Windows process evidence: GABS tracked PID {tracked}, FreeShape PID {application}")
             names = tool("games_tool_names", gameId="freeshape")
             assert "freeshape_document_inspect" in json.dumps(names), (start, names)
@@ -312,7 +312,7 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
             standalone.mkdir()
             portable_script = standalone / "project.py"
             shutil.copy(script_path, portable_script)
-            assert str(studio) not in portable_script.read_text()
+            assert str(studio) not in portable_script.read_text(encoding="utf-8")
             rebuilt_project = FScript.run_file(str(portable_script))
             assert not rebuilt_project.errors()
             rebuilt_docs = {doc.kind: doc for doc in rebuilt_project.documents()}
@@ -340,7 +340,7 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
             saved_drawing = tool("freeshape_drawing_save_new", document_id=drawing_id,
                                  filename="solid.fdwg", revision=dimension["revision"])
             assert not saved_drawing["dirty"]
-            persisted_drawing = json.loads((tmp_path / "solid.fdwg").read_text())
+            persisted_drawing = json.loads((tmp_path / "solid.fdwg").read_text(encoding="utf-8"))
             assert persisted_drawing["source"]["relpath"] == "bracket.fshape"
             from freeshape.drawing import DrawingDoc
 
@@ -364,7 +364,7 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
             assert len(assembly["instances"]) == 3 and len(assembly["mates"]) == 2
             base = next(instance for instance in assembly["instances"] if instance["fixed"])
             asm_id = assembly["document_id"]
-            assembly_file = json.loads((tmp_path / "hinge.fasm").read_text())
+            assembly_file = json.loads((tmp_path / "hinge.fasm").read_text(encoding="utf-8"))
             assembly_file["instances"][0]["source"].update(path="../outside.fshape", relpath="../outside.fshape")
             (tmp_path / "outside.fasm").write_text(json.dumps(assembly_file))
             rejected = rpc("tools/call", {
@@ -423,7 +423,7 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
             assert not saved_assembly["dirty"]
             from freeshape.assembly import AssemblyDoc
 
-            persisted_assembly = json.loads((tmp_path / "hinge.fasm").read_text())
+            persisted_assembly = json.loads((tmp_path / "hinge.fasm").read_text(encoding="utf-8"))
             assert len(persisted_assembly["instances"]) == 4
             for instance in persisted_assembly["instances"]:
                 assert instance["source"]["relpath"] == "hinge_parts.fshape"
@@ -446,7 +446,7 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
             assert set(assembly_script["document_kinds"]) == {"studio", "assembly"}
             portable_assembly = standalone / "hinge_project.py"
             shutil.copy(tmp_path / "hinge_project.py", portable_assembly)
-            assert str(tmp_path / "hinge_parts.fshape") not in portable_assembly.read_text()
+            assert str(tmp_path / "hinge_parts.fshape") not in portable_assembly.read_text(encoding="utf-8")
             built_assembly = FScript.run_file(str(portable_assembly))
             assert not built_assembly.errors()
             rebuilt_assembly = next(doc for doc in built_assembly.documents() if doc.kind == "assembly")
@@ -551,7 +551,7 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
                                 revision=info["revision"], filename=studio.name, part_id=solid["id"])
                 saved = tool("freeshape_assembly_save_new", document_id=assembly["document_id"],
                              filename="new.fasm", revision=inserted["revision"])
-                persisted = json.loads((tmp_path / saved["filename"]).read_text())
+                persisted = json.loads((tmp_path / saved["filename"]).read_text(encoding="utf-8"))
                 assert persisted["uid"] == assembly["document_id"]
                 assert persisted["instances"][0]["source"]["relpath"] == studio.name
                 result = tool("freeshape_document_activate", handle=initial["handle"])
@@ -586,7 +586,7 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
             assert next(part["volume_mm3"] for part in rebuilt["parts"] if part["id"] == plugin_part["id"]) == pytest.approx(4800)
             plugin_file = tool("freeshape_document_backing_file", document_id=document_id)
             tool("freeshape_document_save", document_id=document_id, **plugin_file)
-            persisted_plugin = json.loads(studio.read_text())["plugin_copies"][built["feature_id"]]
+            persisted_plugin = json.loads(studio.read_text(encoding="utf-8"))["plugin_copies"][built["feature_id"]]
             assert persisted_plugin["breps"]
             from freeshape import plugins as P
 
@@ -734,7 +734,7 @@ def _verify_script_saved_links(tool, rpc, tmp_path, assembly_script, drawing_scr
     from freeshape import script as FScript
 
     for kind, script_path in (("assembly", assembly_script), ("drawing", drawing_script)):
-        text = script_path.read_text()
+        text = script_path.read_text(encoding="utf-8")
         source_project = FScript.run_file(str(script_path))
         for document in source_project.documents():
             text = text.replace(document.uid, uuid4().hex)
@@ -746,7 +746,7 @@ def _verify_script_saved_links(tool, rpc, tmp_path, assembly_script, drawing_scr
         source, owner = (Path(path) for path in paths)
         source = source.rename(tmp_path / f"{kind}-script-part.fshape")
         owner = owner.rename(tmp_path / f"{kind}-script-owner{owner.suffix}")
-        contents = json.loads(owner.read_text())
+        contents = json.loads(owner.read_text(encoding="utf-8"))
         links = [instance["source"] for instance in contents["instances"]] if kind == "assembly" else [contents["source"]]
         for link in links:
             link.pop("path", None)
@@ -769,7 +769,7 @@ def _verify_script_saved_links(tool, rpc, tmp_path, assembly_script, drawing_scr
             backing = tool("freeshape_assembly_backing_file", document_id=reopened["document_id"])
             tool("freeshape_assembly_save", document_id=reopened["document_id"],
                  revision=reopened["revision"], **backing)
-            saved_links = [item["source"] for item in json.loads(owner.read_text())["instances"]]
+            saved_links = [item["source"] for item in json.loads(owner.read_text(encoding="utf-8"))["instances"]]
             assert all(link["relpath"] == source.name for link in saved_links)
         else:
             assert reopened["error"] is None
