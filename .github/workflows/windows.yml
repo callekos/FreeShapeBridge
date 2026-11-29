@@ -50,7 +50,14 @@ jobs:
       - name: Install Python dependencies
         shell: pwsh
         run: |
-          python -m pip install pytest build ./FreeShape ./lib-gab-python ./FreeShapeBridge
+          python -m pip install pytest build ./FreeShape ./lib-gab-python
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $installArgs = @()
+          if ('${{ github.event_name }}' -in @('schedule', 'workflow_dispatch')) {
+            # Probe new releases even if they are outside the supported package range.
+            $installArgs += '--no-deps'
+          }
+          python -m pip install @installArgs ./FreeShapeBridge
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m venv --system-site-packages runner-venv
       - name: Build plugin bundle
