@@ -84,7 +84,7 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
     with (tmp_path / "gabs.log").open("w") as log, subprocess.Popen(
         [os.environ["FREESHAPE_TEST_GABS"], "server", "--configDir", str(config_dir),
          "--log-level", "error"],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True, encoding="utf-8",
     ) as gabs:
         def read():
             for line in gabs.stdout:
