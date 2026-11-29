@@ -2,12 +2,13 @@
 
 from copy import deepcopy
 from hashlib import sha256
+from math import radians
 import json
 from pathlib import Path
 from uuid import uuid4
 
 from freeshape import kernel as K
-from freeshape.assembly import AssemblyDoc
+from freeshape.assembly import AssemblyDoc, frame_from_json, rot_about, transform_frame
 from lib_gab import ToolError
 
 from .files import linked_path, studio_link_lookup, workspace_file
@@ -134,7 +135,7 @@ def undo(doc, revision):
     return {}
 
 
-def turn_revolute(doc, mate_id, degrees, revision):
+def _revolute_for_turn(doc, mate_id, degrees, revision):
     require_revision(doc, revision)
     if type(degrees) not in (int, float) or not -360 <= degrees <= 360 or not degrees:
         raise ToolError("Provide a nonzero turn between -360 and 360 degrees.")
@@ -145,11 +146,60 @@ def turn_revolute(doc, mate_id, degrees, revision):
     ids = [mate[side]["inst"] for side in ("a", "b")]
     if any(i not in doc.parts or i in doc.errors for i in ids):
         raise ToolError("Resolve both linked parts before turning this mate.")
+    return mate, ids
+
+
+def turn_revolute(doc, mate_id, degrees, revision):
+    _, ids = _revolute_for_turn(doc, mate_id, degrees, revision)
     if all(doc.instance(i)["fixed"] for i in ids):
         raise ToolError("At least one instance must be free to move.")
     doc.checkpoint()
     doc.turn_mate(mate_id, degrees=degrees)
     return {"mate_id": mate_id}
+
+
+def turn_revolute_isolated(doc, mate_id, degrees, revision):
+    mate, (a, b) = _revolute_for_turn(doc, mate_id, degrees, revision)
+    if doc.errors or doc.relations or doc.patterns or doc.subs:
+        raise ToolError("Isolated turns require a solved assembly without relations, patterns, or subassemblies.")
+
+    adjacent = {instance["id"]: set() for instance in doc.instances}
+    for other in doc._active_mates():
+        if other["id"] != mate_id:
+            first, second = (other[side]["inst"] for side in ("a", "b"))
+            adjacent[first].add(second)
+            adjacent[second].add(first)
+
+    def component(start):
+        seen = {start}
+        pending = [start]
+        while pending:
+            neighbors = adjacent[pending.pop()] - seen
+            pending.extend(neighbors)
+            seen.update(neighbors)
+        return seen
+
+    left, right = component(a), component(b)
+    if b in left:
+        raise ToolError("The hinge belongs to a closed mate loop. Use the solver-driven turn for coupled motion.")
+
+    fixed = {instance["id"] for instance in doc.instances if instance["fixed"]}
+    if left & fixed and right & fixed:
+        raise ToolError("Both sides of the hinge contain fixed instances.")
+    moving, sign = (left, -1) if right & fixed else (right, 1)
+
+    # A common rigid transform preserves every mate within the moving component.
+    # B about A and A about B use opposite signs to preserve the relative-angle convention.
+    axis = transform_frame(doc.T(a), frame_from_json(mate["a"]["frame"]))
+    rotation = rot_about(axis["z"], radians(sign * degrees), axis["o"])
+    placements = {iid: (rotation @ doc.T(iid)).tolist() for iid in moving}
+    doc.checkpoint()
+    for iid, transform in placements.items():
+        doc.instance(iid)["T"] = transform
+    doc._update_status()
+    doc.notify()
+    return {"mate_id": mate_id}
+
 
 def validate_save(window, doc, expected, owner=None):
     require_revision(doc, expected)

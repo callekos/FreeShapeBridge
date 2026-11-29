@@ -389,6 +389,15 @@ def register_tools(server, window, dispatch, host=None):
         revision={"type": "string"},
     )
 
+    _register_document_tool(
+        server, window, dispatch, "assembly/turn_revolute_isolated",
+        "Turn one revolute mate by a relative angle and preserve every other mate's pose. "
+        "The hinge must separate two groups with no other mate path between them.",
+        assemblies.turn_revolute_isolated, select=assemblies.active, describe=assemblies.describe,
+        mate_id={"type": "string"}, degrees={"type": "number", "minimum": -360, "maximum": 360},
+        revision={"type": "string"},
+    )
+
     def create_drawing(args):
         if set(args) != {"filename", "part_id"}:
             raise ToolError("Provide the Part Studio filename and part ID.")

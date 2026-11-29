@@ -128,7 +128,12 @@ the bill of materials.
 Use the latest assembly revision for each edit. `assembly/insert_part`
 inserts a linked Part Studio part. `assembly/fasten_origins` aligns
 an unmated instance to a fixed base using their local origins and axes.
-`assembly/turn_revolute` drives an existing hinge by a relative angle.
+`assembly/turn_revolute_isolated` turns one hinge by a relative angle. It
+moves the free side as a rigid group so other hinge angles stay fixed. The
+selected hinge must separate the assembly into two groups without another
+mate path between them. Isolated turns require a solved assembly without
+relations, patterns, or subassemblies. Use `assembly/turn_revolute` to let
+the solver move other joints when the mechanism needs coupled motion.
 `assembly/undo` uses FreeShape's assembly undo history. For an existing
 assembly, pass the current assembly revision and the values from
 `assembly/backing_file` to `assembly/save`. Save the linked Part Studios first.
