@@ -398,6 +398,15 @@ def register_tools(server, window, dispatch, host=None):
         revision={"type": "string"},
     )
 
+    _register_document_tool(
+        server, window, dispatch, "assembly/slide_isolated",
+        "Move one slider by a relative distance along its axis and preserve every other mate's pose. "
+        "The slider must separate two groups with no other mate path between them.",
+        assemblies.slide_isolated, select=assemblies.active, describe=assemblies.describe,
+        mate_id={"type": "string"}, distance_mm={"type": "number", "minimum": -1e9, "maximum": 1e9},
+        revision={"type": "string"},
+    )
+
     def create_drawing(args):
         if set(args) != {"filename", "part_id"}:
             raise ToolError("Provide the Part Studio filename and part ID.")

@@ -134,6 +134,9 @@ selected hinge must separate the assembly into two groups without another
 mate path between them. Isolated turns require a solved assembly without
 relations, patterns, or subassemblies. Use `assembly/turn_revolute` to let
 the solver move other joints when the mechanism needs coupled motion.
+`assembly/slide_isolated` applies the same group motion to a slider. Pass
+a signed distance in millimetres along the mate's axis. The command moves
+the CAD assembly and leaves physical travel limits to the caller.
 `assembly/undo` uses FreeShape's assembly undo history. For an existing
 assembly, pass the current assembly revision and the values from
 `assembly/backing_file` to `assembly/save`. Save the linked Part Studios first.

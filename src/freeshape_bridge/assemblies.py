@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from freeshape import kernel as K
-from freeshape.assembly import AssemblyDoc, frame_from_json, rot_about, transform_frame
+from freeshape.assembly import AssemblyDoc, frame_from_json, rot_about, transform_frame, translation
 from lib_gab import ToolError
 
 from .files import linked_path, studio_link_lookup, workspace_file
@@ -135,22 +135,26 @@ def undo(doc, revision):
     return {}
 
 
-def _revolute_for_turn(doc, mate_id, degrees, revision):
+def _mate_for_motion(doc, mate_id, kind, revision):
     require_revision(doc, revision)
-    if type(degrees) not in (int, float) or not -360 <= degrees <= 360 or not degrees:
-        raise ToolError("Provide a nonzero turn between -360 and 360 degrees.")
     mate = doc.mate(mate_id)
-    if (mate is None or mate["type"] != "revolute" or mate.get("suppressed")
+    if (mate is None or mate["type"] != kind or mate.get("suppressed")
             or mate_id in doc.errors):
-        raise ToolError("Select an active, solved revolute mate.")
+        raise ToolError(f"Select an active, solved {kind} mate.")
     ids = [mate[side]["inst"] for side in ("a", "b")]
     if any(i not in doc.parts or i in doc.errors for i in ids):
         raise ToolError("Resolve both linked parts before turning this mate.")
     return mate, ids
 
 
+def _require_turn(degrees):
+    if type(degrees) not in (int, float) or not -360 <= degrees <= 360 or not degrees:
+        raise ToolError("Provide a nonzero turn between -360 and 360 degrees.")
+
+
 def turn_revolute(doc, mate_id, degrees, revision):
-    _, ids = _revolute_for_turn(doc, mate_id, degrees, revision)
+    _require_turn(degrees)
+    _, ids = _mate_for_motion(doc, mate_id, "revolute", revision)
     if all(doc.instance(i)["fixed"] for i in ids):
         raise ToolError("At least one instance must be free to move.")
     doc.checkpoint()
@@ -159,9 +163,24 @@ def turn_revolute(doc, mate_id, degrees, revision):
 
 
 def turn_revolute_isolated(doc, mate_id, degrees, revision):
-    mate, (a, b) = _revolute_for_turn(doc, mate_id, degrees, revision)
+    _require_turn(degrees)
+    mate, endpoints = _mate_for_motion(doc, mate_id, "revolute", revision)
+    return _move_isolated(doc, mate, endpoints,
+                          lambda axis, sign: rot_about(axis["z"], radians(sign * degrees), axis["o"]))
+
+
+def slide_isolated(doc, mate_id, distance_mm, revision):
+    if type(distance_mm) not in (int, float) or not -1e9 <= distance_mm <= 1e9 or not distance_mm:
+        raise ToolError("Provide a nonzero slide distance between -1e9 and 1e9 mm.")
+    mate, endpoints = _mate_for_motion(doc, mate_id, "slider", revision)
+    return _move_isolated(doc, mate, endpoints, lambda axis, sign: translation(axis["z"] * sign * distance_mm))
+
+
+def _move_isolated(doc, mate, endpoints, transform):
+    a, b = endpoints
+    mate_id = mate["id"]
     if doc.errors or doc.relations or doc.patterns or doc.subs:
-        raise ToolError("Isolated turns require a solved assembly without relations, patterns, or subassemblies.")
+        raise ToolError("Isolated motion requires a solved assembly without relations, patterns, or subassemblies.")
 
     adjacent = {instance["id"]: set() for instance in doc.instances}
     for other in doc._active_mates():
@@ -181,18 +200,18 @@ def turn_revolute_isolated(doc, mate_id, degrees, revision):
 
     left, right = component(a), component(b)
     if b in left:
-        raise ToolError("The hinge belongs to a closed mate loop. Use the solver-driven turn for coupled motion.")
+        raise ToolError("The joint belongs to a closed mate loop. Isolated motion would break its other constraints.")
 
     fixed = {instance["id"] for instance in doc.instances if instance["fixed"]}
     if left & fixed and right & fixed:
-        raise ToolError("Both sides of the hinge contain fixed instances.")
+        raise ToolError("Both sides of the joint contain fixed instances.")
     moving, sign = (left, -1) if right & fixed else (right, 1)
 
     # A common rigid transform preserves every mate within the moving component.
-    # B about A and A about B use opposite signs to preserve the relative-angle convention.
+    # Swapping the moving side reverses the relative motion.
     axis = transform_frame(doc.T(a), frame_from_json(mate["a"]["frame"]))
-    rotation = rot_about(axis["z"], radians(sign * degrees), axis["o"])
-    placements = {iid: (rotation @ doc.T(iid)).tolist() for iid in moving}
+    motion = transform(axis, sign)
+    placements = {iid: (motion @ doc.T(iid)).tolist() for iid in moving}
     doc.checkpoint()
     for iid, transform in placements.items():
         doc.instance(iid)["T"] = transform

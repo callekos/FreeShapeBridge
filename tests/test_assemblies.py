@@ -63,3 +63,25 @@ def test_isolated_turn_rejects_a_closed_loop_without_mutating():
     with pytest.raises(ToolError, match="closed mate loop"):
         assemblies.turn_revolute_isolated(doc, joints[1], 90, revision)
     assert assemblies.revision(doc) == revision
+
+
+def test_isolated_slide_carries_downstream_hinge_and_preserves_its_pose():
+    doc, ids, joints = chain()
+    mate = doc.mate(joints[1])
+    mate["type"] = "slider"
+    for side in ("a", "b"):
+        mate[side]["frame"].update(x=[0, 1, 0], z=[1, 0, 0])
+    assert doc.solve()
+    before = {iid: doc.T(iid).copy() for iid in ids}
+    revision = assemblies.revision(doc)
+    assemblies.slide_isolated(doc, joints[1], -12, revision)
+    assert doc.dof == 3 and not doc.errors
+    for iid in ids[:2]:
+        np.testing.assert_allclose(doc.T(iid), before[iid], atol=1e-8)
+    for iid in ids[2:]:
+        np.testing.assert_allclose(doc.T(iid), translation([-12, 0, 0]) @ before[iid], atol=1e-8)
+    with pytest.raises(ToolError, match="assembly changed"):
+        assemblies.slide_isolated(doc, joints[1], 12, revision)
+    doc.undo()
+    for iid in ids:
+        np.testing.assert_allclose(doc.T(iid), before[iid], atol=1e-8)
