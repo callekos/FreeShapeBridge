@@ -8,9 +8,9 @@ from lib_gab import ToolError
 from .files import publish_new, workspace_file
 
 
-def export(window, document, filename):
+def export(documents, document, filename):
     target = workspace_file(filename, {".py"})
-    open_documents = list(window.docs.values())
+    open_documents = list(documents)
     identifiers = Counter(doc.uid for doc in open_documents)
     linked = script.linked(open_documents, document)
     if any(identifiers[doc.uid] > 1 for doc in linked):

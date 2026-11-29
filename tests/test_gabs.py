@@ -114,6 +114,10 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
             start = tool("games_start", gameId="freeshape", timeout=15)
             names = tool("games_tool_names", gameId="freeshape")
             assert "freeshape_document_inspect" in json.dumps(names), (start, names)
+            from freeshape import plugins as host_plugins
+            if getattr(host_plugins, "API_VERSION", 1) >= 2:
+                [initial] = tool("freeshape_document_list")["documents"]
+                assert initial["active"] and initial["kind"] == "studio"
             view = tool("freeshape_document_inspect")
             assert view["parts"] and not view["errors"]
             updated = tool("freeshape_feature_set_extrusion_depth", document_id=view["document_id"],
@@ -503,6 +507,48 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
             assert link_calls and all(call == (document_id, "Long", str(studio)) for call in link_calls)
             assert not live.errors
             assert [K.volume(part.shape) for part in live.state.parts.values()] == pytest.approx([2400])
+            if getattr(host_plugins, "API_VERSION", 1) >= 2:
+                new_studio = tool("freeshape_document_new", kind="studio", name="New test studio")
+                assert new_studio["active"] and new_studio["name"] == "New test studio"
+                assert tool("freeshape_document_inspect")["document_id"] == new_studio["document_id"]
+
+                # Open replaces an untouched Part Studio. Its session handle must expire.
+                Document().save(str(tmp_path / "replacement.fshape"))
+                tool("freeshape_document_open_studio", filename="replacement.fshape")
+                expired = rpc("tools/call", {"name": "freeshape_document_activate",
+                              "arguments": {"handle": new_studio["handle"]}})
+                assert expired["isError"]
+
+                studio_to_save = tool("freeshape_document_new", kind="studio", name="Save test studio")
+                doc_id = studio_to_save["document_id"]
+                collision = rpc("tools/call", {"name": "freeshape_document_save_new",
+                                "arguments": {"document_id": doc_id, "filename": studio.name}})
+                assert collision["isError"]
+                saved = tool("freeshape_document_save_new", document_id=doc_id, filename="new.fshape")
+                assert tool("freeshape_document_backing_file", document_id=doc_id) == saved
+                assert Document.load(str(tmp_path / saved["filename"])).uid == doc_id
+
+                assembly = tool("freeshape_document_new", kind="assembly", name="New test assembly")
+                assert assembly["active"] and assembly["kind"] == "assembly"
+                info = tool("freeshape_assembly_inspect")
+                assert info["document_id"] == assembly["document_id"]
+                inserted = tool("freeshape_assembly_insert_part", document_id=assembly["document_id"],
+                                revision=info["revision"], filename=studio.name, part_id=solid["id"])
+                saved = tool("freeshape_assembly_save_new", document_id=assembly["document_id"],
+                             filename="new.fasm", revision=inserted["revision"])
+                persisted = json.loads((tmp_path / saved["filename"]).read_text())
+                assert persisted["uid"] == assembly["document_id"]
+                assert persisted["instances"][0]["source"]["relpath"] == studio.name
+                result = tool("freeshape_document_activate", handle=initial["handle"])
+                assert result["active"] and result["document_id"] == document_id
+                duplicates = tmp_path / "duplicate.fshape"
+                shutil.copyfile(studio, duplicates)
+                duplicate = rpc("tools/call", {"name": "freeshape_document_open_studio",
+                                "arguments": {"filename": duplicates.name}})
+                assert duplicate["isError"]
+                listed = tool("freeshape_document_list")["documents"]
+                assert [entry for entry in listed if entry["active"]] == [result]
+
             before_plugin = tool("freeshape_document_open_studio", filename="bracket.fshape")
             catalog = tool("freeshape_plugin_list_features")
             [spec] = catalog["features"]

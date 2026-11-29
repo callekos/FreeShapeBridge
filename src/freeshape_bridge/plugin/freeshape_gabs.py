@@ -20,6 +20,7 @@ class Dispatcher(QObject):
     def __init__(self, parent):
         super().__init__(parent)
         self.active = True
+        self.busy = False
         self.requested.connect(self.run, Qt.ConnectionType.QueuedConnection)
 
     @Slot(object, object)
@@ -29,7 +30,14 @@ class Dispatcher(QObject):
         try:
             if not self.active:
                 raise ToolError("The FreeShape bridge has stopped.")
-            future.set_result(work())
+            if self.busy:
+                raise ToolError("FreeShape is already processing a bridge request.")
+            self.busy = True
+            try:
+                result = work()
+            finally:
+                self.busy = False
+            future.set_result(result)
         except Exception as error:
             future.set_exception(error)
 
@@ -48,10 +56,10 @@ class Dispatcher(QObject):
 
 
 class Bridge:
-    def __init__(self, window):
+    def __init__(self, window, host=None):
         self.server = Server.from_environment("FreeShape", freeshape.__version__)
         self.dispatcher = Dispatcher(window)
-        register_tools(self.server, window, self.dispatcher.call)
+        register_tools(self.server, window, self.dispatcher.call, host=host)
         try:
             self.server.start()
         except OSError:
@@ -59,47 +67,51 @@ class Bridge:
             raise
         self.app = QApplication.instance()
         self.window = window
-        self.app.aboutToQuit.connect(self.stop)
-        self.window.destroyed.connect(self.stop)
+        self.legacy = host is None
+        if self.legacy:
+            self.app.aboutToQuit.connect(self.stop)
+            self.window.destroyed.connect(self.stop)
 
     def stop(self, destroyed_window=None):
         if not self.dispatcher.active:
             return
         self.dispatcher.active = False
         self.server.close()
-        self.app.aboutToQuit.disconnect(self.stop)
-        if destroyed_window is None:
-            self.window.destroyed.disconnect(self.stop)
+        if self.legacy:
+            self.app.aboutToQuit.disconnect(self.stop)
+            if destroyed_window is None:
+                self.window.destroyed.disconnect(self.stop)
         self.dispatcher.deleteLater()
 
 
-def start(ctx):
+def start(ctx, host=None):
     window = ctx.main
     if getattr(window, "_freeshape_gabs_bridge", None) is not None:
         ctx.message("The GABS bridge is already running.")
         return
     try:
-        window._freeshape_gabs_bridge = Bridge(window)
+        window._freeshape_gabs_bridge = Bridge(window, host)
     except (KeyError, ValueError, OSError) as error:
         ctx.message(f"Cannot start the GABS bridge. Check the GABS launch environment. {error}")
         return
     window.status.showMessage("The GABS bridge is running.", 6000)
 
 
-def stop(ctx):
+def stop(ctx, *, announce=True):
     window = ctx.main
     bridge = getattr(window, "_freeshape_gabs_bridge", None)
     if bridge is not None:
         bridge.stop()
         window._freeshape_gabs_bridge = None
-    window.status.showMessage("The GABS bridge is stopped.", 6000)
+    if announce:
+        window.status.showMessage("The GABS bridge is stopped.", 6000)
 
 
-def _autostart(window):
+def _autostart(window, host=None):
     if getattr(window, "_freeshape_gabs_bridge", None) is not None:
         return
     try:
-        window._freeshape_gabs_bridge = Bridge(window)
+        window._freeshape_gabs_bridge = Bridge(window, host)
     except (KeyError, ValueError, OSError):
         _LOG.exception("Could not start the FreeShape bridge")
 
@@ -133,9 +145,15 @@ def _schedule_start():
 
 def register(api):
     api.info(name="FreeShape GABS bridge", version="0.1.0")
-    api.add_command("Start GABS bridge", start)
+    autostart = (os.environ.get("FREESHAPE_GABS_AUTOSTART") == "1"
+                 and os.environ.get("GABP_SERVER_PORT") and os.environ.get("GABP_TOKEN"))
+    if getattr(api, "version", 1) >= 2:
+        api.add_command("Start GABS bridge", lambda ctx: start(ctx, api.host))
+        if autostart:
+            api.on_ready(lambda host: _autostart(host.context().main, host))
+        api.on_shutdown(lambda host: stop(host.context(), announce=False))
+    else:
+        api.add_command("Start GABS bridge", start)
+        if autostart and QApplication.instance() is not None:
+            _schedule_start()
     api.add_command("Stop GABS bridge", stop)
-    if (os.environ.get("FREESHAPE_GABS_AUTOSTART") == "1"
-            and os.environ.get("GABP_SERVER_PORT") and os.environ.get("GABP_TOKEN")
-            and QApplication.instance() is not None):
-        _schedule_start()

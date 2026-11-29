@@ -119,6 +119,25 @@ def save(doc, filename, disk_revision):
     return {"filename": target.name}
 
 
+
+def save_new(doc, target):
+    if doc.path:
+        raise ToolError("The document already has a backing file.")
+
+    def write(temporary):
+        doc.path = str(target)
+        try:
+            payload = doc.to_json()
+        finally:
+            doc.path = None
+        temporary.write_text(payload, encoding="utf-8")
+
+    publish_new(target, write)
+    doc.path = str(target)
+    doc.dirty = False
+    doc.notify()
+    return backing_file(doc)
+
 def export_part(doc, part_id, filename):
     path = workspace_file(filename, {".step", ".stp", ".stl"})
     part = doc.state.parts.get(part_id) if isinstance(part_id, str) else None
@@ -138,7 +157,7 @@ def publish_new(path, write):
                 os.fsync(stream.fileno())
             os.link(temporary, path)
     except FileExistsError:
-        raise ToolError("An export with that filename already exists.") from None
+        raise ToolError("A file with that name already exists.") from None
     except (OSError, K.KernelError) as error:
         raise ToolError(f"FreeShape could not export the file: {error}") from None
 

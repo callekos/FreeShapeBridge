@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from math import isfinite
+from uuid import uuid4
 
 from PySide6.QtWidgets import QApplication
 
@@ -235,7 +236,55 @@ def _register_document_tool(server, window, dispatch, tool_name, description, ed
     server.register_tool(Tool(tool_name, description, _schema(document_id={"type": "string"}, **properties), run))
 
 
-def register_tools(server, window, dispatch):
+def register_tools(server, window, dispatch, host=None):
+    if host is not None:
+        handles = {}
+
+        def open_documents():
+            # Hold only open documents. A reopened copy gets its own handle.
+            docs = host.documents()
+            current = {doc: handles.get(doc) or uuid4().hex for doc in docs}
+            handles.clear()
+            handles.update(current)
+            return docs
+
+        def document_entry(doc):
+            return {"handle": handles[doc], "document_id": doc.uid, "kind": doc.kind,
+                    "name": doc.name, "dirty": doc.dirty, "active": doc is host.active_document()}
+
+        def list_documents():
+            return {"documents": [document_entry(doc) for doc in open_documents()]}
+
+        def activate(handle):
+            _require_idle(window)
+            for doc in open_documents():
+                if handles[doc] == handle:
+                    host.activate(doc)
+                    return document_entry(doc)
+            raise ToolError("That document is no longer open. List documents again.")
+
+        def new_document(kind, name):
+            _require_idle(window)
+            if kind not in {"studio", "assembly"} or not isinstance(name, str) or not name.strip():
+                raise ToolError("Provide a nonempty name and choose studio or assembly.")
+            doc = host.new_document(kind, name.strip())
+            open_documents()
+            return document_entry(doc)
+
+        server.register_tool(Tool(
+            "document/list", "List open FreeShape tabs and their session handles in tab order.",
+            _schema(), lambda args: dispatch(list_documents),
+        ))
+        server.register_tool(Tool(
+            "document/activate", "Activate an open FreeShape tab by its session handle.",
+            _schema(handle={"type": "string"}), lambda args: dispatch(lambda: activate(args["handle"])),
+        ))
+        server.register_tool(Tool(
+            "document/new", "Create and activate an empty Part Studio or assembly in a new tab.",
+            _schema(kind={"type": "string", "enum": ["studio", "assembly"]}, name={"type": "string"}),
+            lambda args: dispatch(lambda: new_document(args["kind"], args["name"])),
+        ))
+
     def inspect(args):
         if args:
             raise ToolError("This tool takes no arguments.")
@@ -274,6 +323,15 @@ def register_tools(server, window, dispatch):
         window._drop_autosave(doc)
         return result
 
+    def save_new_studio(doc, filename):
+        target = files.workspace_file(filename, {".fshape"})
+        result = files.save_new(doc, target)
+        window._drop_autosave(doc)
+        return result
+
+    _register_document_tool(server, window, dispatch, "document/save_new",
+                   "Save the active untitled Part Studio to a new file in the bridge directory.",
+                   save_new_studio, filename={"type": "string"})
     _register_document_tool(server, window, dispatch, "document/backing_file",
                    "Read the filename and disk revision for a Part Studio saved in the bridge directory.",
                    files.backing_file)
@@ -293,7 +351,7 @@ def register_tools(server, window, dispatch):
 
         def on_main_thread():
             _require_idle(window)
-            return assemblies.open_file(window, args["filename"])
+            return assemblies.open_file(window, args["filename"], host=host)
 
         return dispatch(on_main_thread)
 
@@ -405,6 +463,20 @@ def register_tools(server, window, dispatch):
         filename={"type": "string"},
     )
 
+    def save_new_assembly(doc, filename, revision):
+        target = files.workspace_file(filename, {".fasm"})
+        assemblies.validate_save(window, doc, revision, owner=target)
+        result = files.save_new(doc, target)
+        window._drop_autosave(doc)
+        return result
+
+    _register_document_tool(
+        server, window, dispatch, "assembly/save_new",
+        "Save the active untitled assembly to a new file in the bridge directory.",
+        save_new_assembly, select=assemblies.active, filename={"type": "string"},
+        revision={"type": "string"},
+    )
+
     def save_assembly(doc, filename, disk_revision, revision):
         assemblies.validate_save(window, doc, revision)
         return save(doc, filename, disk_revision)
@@ -427,7 +499,7 @@ def register_tools(server, window, dispatch):
 
         def on_main_thread():
             _require_idle(window)
-            return drawings.open_file(window, args["filename"])
+            return drawings.open_file(window, args["filename"], host=host)
 
         return dispatch(on_main_thread)
 
@@ -453,7 +525,7 @@ def register_tools(server, window, dispatch):
 
         def on_main_thread():
             _require_idle(window)
-            studios.open_file(window, args["filename"])
+            studios.open_file(window, args["filename"], host=host)
             return _inspect(window)
 
         return dispatch(on_main_thread)
@@ -544,7 +616,7 @@ def register_tools(server, window, dispatch):
     _register_document_tool(
         server, window, dispatch, "document/export_script",
         "Export the active document and its open linked documents as a new Python project script.",
-        lambda doc, filename: project_script.export(window, doc, filename),
+        lambda doc, filename: project_script.export(host.documents() if host else window.docs.values(), doc, filename),
         select=active_project_document, filename={"type": "string"},
     )
 

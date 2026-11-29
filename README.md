@@ -47,6 +47,23 @@ the variable with `feature/set_variable` to rebuild the dependent geometry.
 `document/undo` undoes the latest edit in the active Part Studio, including
 edits made in the desktop UI.
 
+## Document tabs
+
+FreeShape's plugin host API v2 enables `document/list`, `document/activate`,
+and `document/new`. Use the session handle from `document/list` to activate a
+tab. A saved document ID can be shared by two copies of a file. A session
+handle identifies one open tab and expires when that tab closes. Feature
+tools still take the active document's saved ID.
+
+Use `document/new` to create a Part Studio or assembly. Save its first file
+with `document/save_new` or `assembly/save_new`. These tools return the disk
+revision for subsequent saves and reject an existing filename. Save linked
+Part Studios before saving an assembly.
+
+The bridge uses the host lifecycle on FreeShape master. This stops the
+listener and disconnects its clients when FreeShape reloads plugins or
+closes. FreeShape 2.6.0 uses the legacy startup path.
+
 ## Polygon sketches
 
 Use `sketch/add_polygon` for one closed side profile on Top, Front, or Right.

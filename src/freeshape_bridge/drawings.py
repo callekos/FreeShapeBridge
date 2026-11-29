@@ -147,11 +147,14 @@ def write_dxf(doc, filename, revision):
     publish_new(path, write)
     return {"filename": path.name}
 
-def open_file(window, filename):
+def open_file(window, filename, *, host=None):
     path = workspace_file(filename, {".fdwg"})
-    for doc in window.docs.values():
+    for doc in host.documents() if host else window.docs.values():
         if doc.path and Path(doc.path).resolve() == path:
-            window.tabs.setCurrentIndex(window._tab_index(doc))
+            if host:
+                host.activate(doc)
+            else:
+                window.tabs.setCurrentIndex(window._tab_index(doc))
             return describe(window)
     try:
         with path.open() as stream:

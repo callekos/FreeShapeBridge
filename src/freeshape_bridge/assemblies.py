@@ -55,11 +55,14 @@ def describe(window):
     }
 
 
-def open_file(window, filename):
+def open_file(window, filename, *, host=None):
     path = workspace_file(filename, {".fasm"})
-    for doc in window.docs.values():
+    for doc in host.documents() if host else window.docs.values():
         if doc.path and Path(doc.path).resolve() == path:
-            window.tabs.setCurrentIndex(window._tab_index(doc))
+            if host:
+                host.activate(doc)
+            else:
+                window.tabs.setCurrentIndex(window._tab_index(doc))
             return describe(window)
     try:
         with path.open() as stream:
@@ -148,13 +151,14 @@ def turn_revolute(doc, mate_id, degrees, revision):
     doc.turn_mate(mate_id, degrees=degrees)
     return {"mate_id": mate_id}
 
-def validate_save(window, doc, expected):
+def validate_save(window, doc, expected, owner=None):
     require_revision(doc, expected)
     if doc.errors:
         raise ToolError("Resolve assembly errors before saving through the bridge.")
-    owner = workspace_file(Path(doc.path).name, {".fasm"}) if doc.path else None
     if owner is None:
-        raise ToolError("Save this assembly in FreeShape first.")
+        if not doc.path:
+            raise ToolError("Save this assembly in FreeShape first.")
+        owner = workspace_file(Path(doc.path).name, {".fasm"})
     for instance in doc.instances:
         source = instance["source"]
         if source.get("kind") == "studio":

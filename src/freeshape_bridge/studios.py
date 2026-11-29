@@ -11,15 +11,32 @@ from lib_gab import ToolError
 from .files import linked_path, workspace_file
 
 
-def open_file(window, filename):
+def open_file(window, filename, *, host=None):
     path = workspace_file(filename, {".fshape"})
-    for doc in window.docs.values():
+    for doc in host.documents() if host else window.docs.values():
         if isinstance(doc, Document) and doc.path and Path(doc.path).resolve() == path:
-            window.tabs.setCurrentIndex(window._tab_index(doc))
+            if host:
+                host.activate(doc)
+            else:
+                window.tabs.setCurrentIndex(window._tab_index(doc))
             return
     try:
+        if host:
+            # Detect saved UID conflicts before the host changes the active tab.
+            with path.open() as stream:
+                data = json.load(stream)
+            uid = data.get("uid")
+            if uid and any(doc.uid == uid for doc in host.documents("studio")):
+                raise ToolError("Close the other open copy of this Part Studio before opening this file.")
+            doc = host.open(path)
+            # Keep the persisted name used by bridge project exports and linked BOMs.
+            name = data.get("name", "Part Studio 1")
+            if doc.name != name:
+                doc.name = name
+                doc.notify()
+            return
         doc = Document.load(str(path))
-    except (OSError, ValueError, KeyError, K.KernelError) as error:
+    except (OSError, ValueError, KeyError, RuntimeError, K.KernelError) as error:
         raise ToolError(f"Could not open the Part Studio: {error}") from None
     if window.studio_by_uid(doc.uid, load=False) is not None:
         raise ToolError("Close the other open copy of this Part Studio before opening this file.")
