@@ -33,7 +33,9 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
     settings = tmp_path / "freeshape.ini"
     launcher = tmp_path / "launch.py"
     launcher.write_text(
-        "import sys\n"
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "Path('freeshape-app.pid').write_text(str(os.getpid()))\n"
         "from PySide6 import QtCore\n"
         "from PySide6.QtCore import QSettings\n"
         "from PySide6.QtWidgets import QApplication\n"
@@ -49,11 +51,17 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
         "QtCore.QSettings = lambda *_: QSettings(settings, QSettings.Format.IniFormat)\n"
         "main()\n"
     )
+    isolated = os.environ.get("FREESHAPE_TEST_ISOLATED") == "1"
+    if isolated:
+        (tmp_path / "freeshape.py").write_text("raise AssertionError('workspace import shadow')\n")
+    launcher_args = [str(launcher), str(settings), str(studio)]
+    if isolated:
+        launcher_args.insert(0, "-I")
     config = {
         "version": "1.0",
         "games": {"freeshape": {
             "id": "freeshape", "name": "FreeShape bridge test", "launchMode": "DirectPath",
-            "target": sys.executable, "args": [str(launcher), str(settings), str(studio)],
+            "target": sys.executable, "args": launcher_args,
             "workingDir": str(tmp_path),
             "env": {
                 "FREESHAPE_PLUGINS": str(plugins),
@@ -112,6 +120,11 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
                                "clientInfo": {"name": "FreeShapeBridge test", "version": "1"}})
             send("notifications/initialized", {})
             start = tool("games_start", gameId="freeshape", timeout=15)
+            runtime = config_dir / "freeshape" / "runtime.json"
+            if os.name == "nt" and runtime.is_file():
+                tracked = json.loads(runtime.read_text())["gamePid"]
+                application = int((tmp_path / "freeshape-app.pid").read_text())
+                print(f"Windows process evidence: GABS tracked PID {tracked}, FreeShape PID {application}")
             names = tool("games_tool_names", gameId="freeshape")
             assert "freeshape_document_inspect" in json.dumps(names), (start, names)
             from freeshape import plugins as host_plugins

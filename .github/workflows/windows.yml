@@ -18,12 +18,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: richiewillmott/FreeShape
-          ref: b6ebc59
+          ref: b6ebc59752efc252d8912c28572230c38ebae22c
           path: FreeShape
       - uses: actions/checkout@v4
         with:
           repository: pardeike/lib-gab-python
-          ref: ce72c95
+          ref: ce72c9533e2e6ec8fa9f7a6a8d7cea8ae6486d3a
           path: lib-gab-python
       - uses: actions/setup-python@v5
         with:
@@ -58,14 +58,16 @@ jobs:
         run: |
           $env:FREESHAPE_TEST_GABS = (Get-ChildItem gabs -Recurse -Filter gabs.exe | Select-Object -First 1).FullName
           if (!$env:FREESHAPE_TEST_GABS) { throw "Windows GABS executable missing" }
-          runner-venv/Scripts/python.exe -m pytest -q FreeShapeBridge/tests
+          $env:FREESHAPE_TEST_ISOLATED = "1"
+          runner-venv/Scripts/python.exe -m pytest -qs FreeShapeBridge/tests
       - name: Test plugin loading in released FreeShape.exe
         shell: pwsh
         run: |
           $env:FREESHAPE_TEST_EXECUTABLE = (Get-ChildItem portable -Recurse -Filter FreeShape.exe | Select-Object -First 1).FullName
           if (!$env:FREESHAPE_TEST_EXECUTABLE) { throw "Portable FreeShape executable missing" }
           $env:FREESHAPE_TEST_BUNDLE = "$PWD/freeshape-gabs-plugin.zip"
-          runner-venv/Scripts/python.exe -m pytest -q FreeShapeBridge/tests/test_frozen.py
+          $env:FREESHAPE_TEST_ISOLATED = "1"
+          runner-venv/Scripts/python.exe -m pytest -qs FreeShapeBridge/tests/test_frozen.py
       - uses: actions/upload-artifact@v4
         with:
           name: freeshape-gabs-plugin
