@@ -49,9 +49,12 @@ environment to that directory. This selects the plugin directory for
 that FreeShape session. It replaces the normal plugin search directory.
 Use a separate bridge workspace for documents and exports.
 
-The Windows job runs the bridge through a Python venv with GABS and tests
-the bundle inside the portable executable. The Microsoft Store Venv and
-save-dialog cases also need an interactive Windows desktop.
+Windows CI tests the bridge through a Python venv and inside the portable
+executable. Pushes and pull requests use FreeShape 2.7.0 and GABS 1.1.3.
+Scheduled and manually dispatched runs use the latest stable releases to
+catch changes before those versions become the baseline. The bundled Python
+library uses a fixed commit so each run builds and tests the same library.
+The save dialog needs an interactive Windows desktop.
 
 Use `games_start` and then `games_tool_names` with `gameId: "freeshape"`
 to discover the bridge. To start it manually in a FreeShape process launched by
@@ -79,9 +82,9 @@ with `document/save_new` or `assembly/save_new`. These tools return the disk
 revision for subsequent saves and reject an existing filename. Save linked
 Part Studios before saving an assembly.
 
-The bridge uses the host lifecycle on FreeShape master. This stops the
+The bridge uses the host lifecycle in FreeShape 2.7. This stops the
 listener and disconnects its clients when FreeShape reloads plugins or
-closes. FreeShape 2.6.0 uses the legacy startup path.
+closes. FreeShape 2.6 uses the legacy startup path.
 
 ## Circles and cuts
 
