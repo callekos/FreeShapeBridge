@@ -82,7 +82,7 @@ def _require_idle(window):
         raise ToolError("Finish the current FreeShape edit first.")
 
 
-def _add_feature(doc, kind, /, **params):
+def _add_feature(doc, kind, /, *, validate_state=None, **params):
     feature = doc.make_feature(kind)
     feature["params"].update(params)
     index = doc.insert_index()
@@ -91,6 +91,8 @@ def _add_feature(doc, kind, /, **params):
         raise ToolError(error)
     if kind == "sketch" and len(state.sketches[feature["id"]].regions) != 1:
         raise ToolError("The sketch must produce one closed region.")
+    if validate_state is not None:
+        validate_state(state)
     doc.add_feature(feature, index)
     return feature["id"]
 
@@ -167,7 +169,62 @@ def _replace_checked(doc, index, feature, *, require_one_region=False):
             raise ToolError("The edited sketch must still have one closed region.")
     doc.replace_feature(feature)
 
-def _extrusion(doc, sketch_id, depth):
+
+def _circle(doc, plane, center_x_mm, center_y_mm, diameter_mm):
+    if plane not in ("Top", "Front", "Right"):
+        raise ToolError("Choose Top, Front, or Right.")
+    center = [center_x_mm, center_y_mm]
+    if not all(type(v) in (float, int) and -1e9 <= v <= 1e9 for v in center):
+        raise ToolError("Provide finite sketch coordinates between -1e9 and 1e9 mm.")
+    if not _positive_mm(diameter_mm):
+        raise ToolError("Provide a positive diameter of at most 1e9 mm.")
+    sketch = Sketch()
+    point = sketch.add_point(*center)
+    circle = sketch.add_circle(point, diameter_mm / 2)
+    sketch.add_constraint("fix", point, value=center)
+    sketch.add_constraint("diameter", circle, value=diameter_mm)
+    if not sketch.solve() or sketch.status["dof"]:
+        raise ToolError("FreeShape could not fully constrain the circle.")
+    feature_id = _add_feature(doc, "sketch", plane={"kind": "std", "name": plane},
+                              sketch=sketch.to_dict())
+    return {"feature_id": feature_id, "degrees_of_freedom": sketch.status["dof"]}
+
+
+def _part_volume_change(doc, part_id, operation):
+    if not isinstance(part_id, str) or part_id not in doc.state.parts:
+        raise ToolError("Select an existing target part.")
+    before = K.volume(doc.state.parts[part_id].shape)
+
+    def validate(state):
+        if set(state.parts) != set(doc.state.parts):
+            raise ToolError("The operation must change the target and preserve all part IDs.")
+        delta = K.volume(state.parts[part_id].shape) - before
+        if (delta if operation == "add" else -delta) <= 1e-8:
+            raise ToolError("The operation must change the target part's volume.")
+
+    return validate
+
+
+def _through_hole(doc, sketch_id, diameter_mm):
+    if not isinstance(sketch_id, str) or sketch_id not in doc.state.sketches:
+        raise ToolError("Select an active sketch with point or circle centres.")
+    if not _positive_mm(diameter_mm):
+        raise ToolError("Provide a positive diameter of at most 1e9 mm.")
+    if len(doc.state.parts) != 1:
+        raise ToolError("Use a single solid for this hole. Use a scoped extrusion cut for multiple parts.")
+    target = next(iter(doc.state.parts))
+    feature_id = _add_feature(doc, "hole", sketch=sketch_id, standard="custom", style="simple",
+                              end="through", diameter=diameter_mm,
+                              validate_state=_part_volume_change(doc, target, "remove"))
+    return {"feature_id": feature_id}
+
+
+def _extrude_into_part(doc, sketch_id, depth, operation, part_id):
+    if operation not in ("add", "remove"):
+        raise ToolError("Choose add or remove.")
+    return _extrusion(doc, sketch_id, depth, operation, part_id)
+
+def _extrusion(doc, sketch_id, depth, operation="new", part_id=None):
     if not isinstance(sketch_id, str):
         raise ToolError("Provide a sketch feature ID.")
     sketch = doc.state.sketches.get(sketch_id)
@@ -181,8 +238,10 @@ def _extrusion(doc, sketch_id, depth):
         raise ToolError(str(error)) from None
     if not _positive_mm(effective):
         raise ToolError("Depth must evaluate to a positive value of at most 1e9 mm.")
+    validate = _part_volume_change(doc, part_id, operation) if operation != "new" else None
     feature_id = _add_feature(doc, "extrude", regions=[F.region_ref(doc.state, sketch_id, sketch.regions[0])],
-                              depth=depth, op="new")
+                              depth=depth, op=operation, scope=[part_id] if validate else [],
+                              validate_state=validate)
     return {"feature_id": feature_id}
 
 
@@ -306,6 +365,20 @@ def register_tools(server, window, dispatch, host=None):
                    plane={"enum": ["Top", "Front", "Right"], "type": "string"},
                    width_mm={"type": "number", "exclusiveMinimum": 0, "maximum": 1e9},
                    height_mm={"type": "number", "exclusiveMinimum": 0, "maximum": 1e9})
+    _register_document_tool(server, window, dispatch, "sketch/add_circle",
+                   "Create a fully constrained circle on a standard plane.",
+                   _circle, plane={"type": "string", "enum": ["Top", "Front", "Right"]},
+                   center_x_mm={"type": "number"}, center_y_mm={"type": "number"},
+                   diameter_mm={"type": "number", "exclusiveMinimum": 0, "maximum": 1e9})
+    _register_document_tool(server, window, dispatch, "feature/add_through_hole",
+                   "Drill a simple through hole in a single solid at each centre in an active sketch.",
+                   _through_hole, describe=_inspect, sketch_id={"type": "string"},
+                   diameter_mm={"type": "number", "exclusiveMinimum": 0, "maximum": 1e9})
+    _register_document_tool(server, window, dispatch, "feature/extrude_into_part",
+                   "Add or remove an extruded sketch region on one selected part.",
+                   _extrude_into_part, describe=_inspect, sketch_id={"type": "string"},
+                   depth={"type": ["number", "string"]}, operation={"type": "string", "enum": ["add", "remove"]},
+                   part_id={"type": "string"})
     _register_document_tool(server, window, dispatch, "feature/add_variable",
                    "Create a named FreeShape variable from a value or expression.", _variable,
                    name={"type": "string"}, expression={"type": "string"})

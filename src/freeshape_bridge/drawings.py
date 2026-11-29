@@ -11,7 +11,7 @@ from freeshape import kernel as K
 from freeshape.drawing import DIRECTIONS, DrawingDoc, export_dxf
 from lib_gab import ToolError
 
-from .files import linked_path, publish_new, studio_link_lookup, workspace_file
+from .files import linked_path, publish_new, studio_link_lookup, supports_guarded_open, workspace_file, workspace_guard
 
 ORIENTATIONS = ("Front", "Top", "Right")
 
@@ -162,6 +162,10 @@ def open_file(window, filename, *, host=None):
         source = data.get("source") or {}
         if source.get("kind") != "studio":
             raise ToolError("Open a drawing linked to a Part Studio in the bridge directory.")
+        if supports_guarded_open(host) and ("path" in source or "relpath" in source):
+            linked_path(source, path, ".fshape")
+            host.open(path, allow=workspace_guard(path.parent))
+            return describe(window)
         lookup = studio_link_lookup(path)
         canonical = linked_path(source, path, ".fshape", studio_lookup=lookup)
         studio = window.studio_by_uid(None, str(canonical), load=True)
@@ -173,7 +177,7 @@ def open_file(window, filename, *, host=None):
         doc = DrawingDoc.from_dict(data, str(path), resolver=window._resolve_drawing_source)
     except ToolError:
         raise
-    except (OSError, ValueError, KeyError, K.KernelError) as error:
+    except (OSError, ValueError, KeyError, RuntimeError, K.KernelError) as error:
         raise ToolError(f"Could not open the drawing: {error}") from None
     _require_model(doc)
     window._open_in_tab(doc)

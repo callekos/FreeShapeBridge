@@ -75,3 +75,30 @@ def test_variable_edit_that_breaks_extrusion_leaves_model_and_undo_intact(studio
     doc.undo()
     assert doc.feature(extrusion["feature_id"]) is None
     assert doc.state.vars["test_depth"] == pytest.approx(8)
+
+
+def test_circle_scoped_extrusion_and_native_hole():
+    from math import pi
+    from freeshape import kernel as K
+    from freeshape_bridge.tools import _circle, _extrude_into_part, _extrusion, _rectangle, _through_hole
+
+    doc = Document()
+    rect = _rectangle(doc, "Top", 20, 10)
+    _extrusion(doc, rect["feature_id"], 8)
+    part_id = next(iter(doc.state.parts))
+    cut = _circle(doc, "Top", 5, 5, 4)
+    assert cut["degrees_of_freedom"] == 0
+    _extrude_into_part(doc, cut["feature_id"], 4, "remove", part_id)
+    assert K.volume(doc.state.parts[part_id].shape) == pytest.approx(1600 - pi*16)
+    doc.undo()
+    add = _circle(doc, "Top", 20, 5, 4)
+    _extrude_into_part(doc, add["feature_id"], 8, "add", part_id)
+    assert K.volume(doc.state.parts[part_id].shape) == pytest.approx(1600 + pi*16)
+    _through_hole(doc, cut["feature_id"], 4)
+    assert K.volume(doc.state.parts[part_id].shape) == pytest.approx(1600 - pi*16)
+
+    miss = _circle(doc, "Top", 80, 5, 4)
+    before = doc._snapshot()
+    with pytest.raises(ToolError):
+        _extrude_into_part(doc, miss["feature_id"], 8, "add", part_id)
+    assert doc._snapshot() == before

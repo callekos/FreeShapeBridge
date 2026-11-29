@@ -2,6 +2,7 @@
 
 from functools import cache
 from hashlib import sha256
+from inspect import signature
 import json
 import os
 from pathlib import Path
@@ -31,6 +32,24 @@ def workspace_file(filename, suffixes):
         raise ToolError("Choose a file that is not a symbolic link.")
     return target
 
+
+
+def supports_guarded_open(host):
+    # Host API v2 shipped on master before the allow keyword was added.
+    return host is not None and "allow" in signature(host.open).parameters
+
+
+def workspace_guard(root):
+    def allow(path):
+        candidate = Path(path)
+        try:
+            return (candidate.resolve(strict=True).parent == root
+                    and not candidate.is_symlink() and candidate.is_file()
+                    and candidate.suffix.lower() in {".fshape", ".fcad", ".fasm", ".fdwg"})
+        except (OSError, RuntimeError):
+            return False
+
+    return allow
 
 def studio_link_lookup(owner):
     """Make a lazy UID lookup for one assembly or drawing open."""

@@ -8,7 +8,7 @@ from freeshape import kernel as K
 from freeshape.document import Document
 from lib_gab import ToolError
 
-from .files import linked_path, workspace_file
+from .files import linked_path, supports_guarded_open, workspace_file, workspace_guard
 
 
 def open_file(window, filename, *, host=None):
@@ -28,18 +28,18 @@ def open_file(window, filename, *, host=None):
             uid = data.get("uid")
             if uid and any(doc.uid == uid for doc in host.documents("studio")):
                 raise ToolError("Close the other open copy of this Part Studio before opening this file.")
-            doc = host.open(path)
-            # Keep the persisted name used by bridge project exports and linked BOMs.
-            name = data.get("name", "Part Studio 1")
-            if doc.name != name:
-                doc.name = name
-                doc.notify()
-            return
+            if supports_guarded_open(host):
+                host.open(path, allow=workspace_guard(path.parent))
+                return
+            if not any(feature.get("type") == "derived" for feature in data.get("features", [])):
+                host.open(path)
+                return
         doc = Document.load(str(path))
     except (OSError, ValueError, KeyError, RuntimeError, K.KernelError) as error:
         raise ToolError(f"Could not open the Part Studio: {error}") from None
     if window.studio_by_uid(doc.uid, load=False) is not None:
         raise ToolError("Close the other open copy of this Part Studio before opening this file.")
+    doc.name = path.stem
     window._open_in_tab(doc)
 
 

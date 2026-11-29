@@ -7,7 +7,7 @@ with a named FreeShape variable. Edits use FreeShape's rebuild and undo.
 
 ## Install from sibling checkouts
 
-Use the Python environment that runs FreeShape 2.6. From this repository:
+Use the Python environment that runs FreeShape 2.6 or 2.7. From this repository:
 
 ```sh
 python -m pip install -e ../FreeShape -e ../lib-gab-python -e .
@@ -26,13 +26,32 @@ FreeShape and the bridge. Use an existing absolute directory for project files.
   "name": "FreeShape",
   "launchMode": "DirectPath",
   "target": "/path/to/venv/bin/python",
-  "args": ["-m", "freeshape"],
+  "args": ["-I", "-m", "freeshape"],
   "env": {
     "FREESHAPE_GABS_AUTOSTART": "1",
     "FREESHAPE_BRIDGE_DIRECTORY": "/path/to/projects"
   }
 }
 ```
+
+Python's `-I` mode keeps the working directory and `PYTHONPATH` out of the
+module search path. Install the packages into the selected environment.
+Keep the bridge workspace separate from the app and plugin directories.
+
+### Windows portable or installed FreeShape
+
+Download the `freeshape-gabs-plugin` artifact from a successful
+[Windows bridge run](https://github.com/pardeike/FreeShapeBridge/actions/workflows/windows.yml).
+Extract the plugin ZIP into a dedicated directory. Keep `freeshape_gabs.py`
+next to `freeshape_gabs_vendor`. Point the GABS target at `FreeShape.exe`,
+omit the Python arguments, and set `FREESHAPE_PLUGINS` in the GABS
+environment to that directory. This selects the plugin directory for
+that FreeShape session. It replaces the normal plugin search directory.
+Use a separate bridge workspace for documents and exports.
+
+The Windows job runs the bridge through a Python venv with GABS and tests
+the bundle inside the portable executable. The Microsoft Store Venv and
+save-dialog cases also need an interactive Windows desktop.
 
 Use `games_start` and then `games_tool_names` with `gameId: "freeshape"`
 to discover the bridge. To start it manually in a FreeShape process launched by
@@ -63,6 +82,14 @@ Part Studios before saving an assembly.
 The bridge uses the host lifecycle on FreeShape master. This stops the
 listener and disconnects its clients when FreeShape reloads plugins or
 closes. FreeShape 2.6.0 uses the legacy startup path.
+
+## Circles and cuts
+
+Use `sketch/add_circle` with a centre and diameter. Use
+`feature/extrude_into_part` to add or remove a sketch region on one part.
+The operation rejects a miss or a change that removes the target part.
+Use `feature/add_through_hole` to drill a single solid at the points or
+circle centres of an active sketch.
 
 ## Polygon sketches
 

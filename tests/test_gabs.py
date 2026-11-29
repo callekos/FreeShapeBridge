@@ -424,8 +424,9 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
                 instance["id"]: instance["transform"] for instance in saved_assembly["instances"]
             }
             assert reloaded_assembly.dof == saved_assembly["degrees_of_freedom"]
-            tool("freeshape_document_open_studio", filename="hinge_parts.fshape")
-            tool("freeshape_assembly_open", filename="hinge.fasm")
+            source_studio = tool("freeshape_document_open_studio", filename="hinge_parts.fshape")
+            assert source_studio["name"] == "hinge_parts"
+            live_assembly = tool("freeshape_assembly_open", filename="hinge.fasm")
             assembly_script = tool("freeshape_document_export_script", document_id=asm_id,
                                    filename="hinge_project.py")
             assert set(assembly_script["document_kinds"]) == {"studio", "assembly"}
@@ -435,7 +436,7 @@ def test_gabs_launch_and_edit(tmp_path, monkeypatch):
             built_assembly = FScript.run_file(str(portable_assembly))
             assert not built_assembly.errors()
             rebuilt_assembly = next(doc for doc in built_assembly.documents() if doc.kind == "assembly")
-            assert rebuilt_assembly.bom() == saved_assembly["bom"]
+            assert rebuilt_assembly.bom() == live_assembly["bom"]
             assert rebuilt_assembly.dof == saved_assembly["degrees_of_freedom"]
             source = tool("freeshape_document_open_studio", filename="bracket.fshape")
             assert source["document_id"] == document_id

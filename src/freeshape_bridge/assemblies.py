@@ -11,7 +11,7 @@ from freeshape import kernel as K
 from freeshape.assembly import AssemblyDoc, frame_from_json, rot_about, transform_frame, translation
 from lib_gab import ToolError
 
-from .files import linked_path, studio_link_lookup, workspace_file
+from .files import linked_path, studio_link_lookup, supports_guarded_open, workspace_file, workspace_guard
 
 
 def active(window):
@@ -68,6 +68,14 @@ def open_file(window, filename, *, host=None):
     try:
         with path.open() as stream:
             data = json.load(stream)
+        if supports_guarded_open(host):
+            sources = [i["source"] for i in data.get("instances", []) if i["source"].get("kind") == "studio"]
+            for source in sources:
+                if "path" in source or "relpath" in source:
+                    linked_path(source, path, ".fshape")
+            if all(source.get("path") or source.get("relpath") for source in sources):
+                host.open(path, allow=workspace_guard(path.parent))
+                return describe(window)
         lookup = studio_link_lookup(path)
         for instance in data.get("instances", []):
             source = instance["source"]
@@ -86,7 +94,7 @@ def open_file(window, filename, *, host=None):
         doc = AssemblyDoc.from_dict(data, str(path), resolver=window._resolve_source)
     except ToolError:
         raise
-    except (OSError, ValueError, KeyError, K.KernelError) as error:
+    except (OSError, ValueError, KeyError, RuntimeError, K.KernelError) as error:
         raise ToolError(f"Could not open the assembly: {error}") from None
     window._open_in_tab(doc)
     return describe(window)

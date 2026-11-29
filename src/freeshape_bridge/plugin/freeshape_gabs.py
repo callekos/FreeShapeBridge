@@ -3,11 +3,19 @@
 from concurrent.futures import Future, TimeoutError
 import logging
 import os
+from pathlib import Path
+import sys
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import QApplication
 
 import freeshape
+
+# Frozen FreeShape cannot see packages in another Python installation.
+_vendor = Path(__file__).resolve().with_name("freeshape_gabs_vendor")
+if _vendor.is_dir():
+    sys.path.insert(0, str(_vendor))
+
 from freeshape_bridge.tools import register_tools
 from lib_gab import Server, ToolError
 

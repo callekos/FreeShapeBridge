@@ -1,0 +1,72 @@
+name: Windows bridge
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: FreeShapeBridge
+      - uses: actions/checkout@v4
+        with:
+          repository: richiewillmott/FreeShape
+          ref: b6ebc59
+          path: FreeShape
+      - uses: actions/checkout@v4
+        with:
+          repository: pardeike/lib-gab-python
+          ref: ce72c95
+          path: lib-gab-python
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install Python dependencies
+        shell: pwsh
+        run: |
+          python -m pip install pytest build ./FreeShape ./lib-gab-python ./FreeShapeBridge
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m venv --system-site-packages runner-venv
+      - name: Build plugin bundle
+        shell: pwsh
+        run: |
+          python -m build --wheel --outdir wheels FreeShapeBridge
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m build --wheel --outdir wheels lib-gab-python
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python FreeShapeBridge/scripts/plugin_bundle.py (Get-Item wheels/freeshape_bridge-*.whl).FullName (Get-Item wheels/lib_gab-*.whl).FullName "$PWD/freeshape-gabs-plugin.zip"
+      - name: Get released Windows apps
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.1.2 --repo pardeike/GABS --pattern '*windows-amd64.zip' --output gabs.zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release download v2.6.0 --repo richiewillmott/FreeShape --pattern 'FreeShape-portable-*.zip' --output freeshape.zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Expand-Archive gabs.zip gabs
+          Expand-Archive freeshape.zip portable
+      - name: Test GABS launch through a Windows Python venv
+        shell: pwsh
+        run: |
+          $env:FREESHAPE_TEST_GABS = (Get-ChildItem gabs -Recurse -Filter gabs.exe | Select-Object -First 1).FullName
+          if (!$env:FREESHAPE_TEST_GABS) { throw "Windows GABS executable missing" }
+          runner-venv/Scripts/python.exe -m pytest -q FreeShapeBridge/tests
+      - name: Test plugin loading in released FreeShape.exe
+        shell: pwsh
+        run: |
+          $env:FREESHAPE_TEST_EXECUTABLE = (Get-ChildItem portable -Recurse -Filter FreeShape.exe | Select-Object -First 1).FullName
+          if (!$env:FREESHAPE_TEST_EXECUTABLE) { throw "Portable FreeShape executable missing" }
+          $env:FREESHAPE_TEST_BUNDLE = "$PWD/freeshape-gabs-plugin.zip"
+          runner-venv/Scripts/python.exe -m pytest -q FreeShapeBridge/tests/test_frozen.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: freeshape-gabs-plugin
+          path: freeshape-gabs-plugin.zip
