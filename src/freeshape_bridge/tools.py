@@ -11,7 +11,7 @@ from freeshape.document import Document
 from freeshape.sketch import ORIGIN, Sketch
 from lib_gab import Tool, ToolError
 
-from . import assemblies, drawings, files, geometry, plugin_features, polygons, project_script, sheets, studios, versions
+from . import appearance, assemblies, drawings, files, geometry, plugin_features, polygons, project_script, sheets, studios, versions
 
 
 def _schema(**properties):
@@ -41,7 +41,9 @@ def _inspect(window):
              "depth_mm": feature["params"].get("depth", 10) if feature["type"] == "extrude" else None}
             for feature in doc.features
         ],
-        "parts": [{"id": part.id, "name": part.name, "volume_mm3": K.volume(part.shape)}
+        "parts": [{"id": part.id, "name": part.name, "volume_mm3": K.volume(part.shape),
+                   "color_rgb": list(part.color),
+                   "face_color_count": len(part.face_colors or {})}
                   for part in doc.state.parts.values()],
         "errors": dict(doc.errors),
     }
@@ -353,6 +355,39 @@ def register_tools(server, window, dispatch, host=None):
         "document/inspect", "Inspect the active Part Studio, its features, parts, and rebuild errors.",
         _schema(), inspect,
     ))
+    def inspect_appearance(args):
+        if set(args) != {"document_id"}:
+            raise ToolError("Provide the current document_id.")
+
+        def on_main_thread():
+            doc = _document(window)
+            if doc.uid != args["document_id"]:
+                raise ToolError("The active document changed. Inspect it again.")
+            return appearance.inspect(doc)
+
+        return dispatch(on_main_thread)
+
+    server.register_tool(Tool(
+        "appearance/inspect", "Inspect the current colour of each part and any imported face colours.",
+        _schema(document_id={"type": "string"}), inspect_appearance,
+    ))
+    _register_document_tool(
+        server, window, dispatch, "appearance/set_part_color",
+        "Set a persistent, undoable part colour using #RRGGBB or three RGB values from 0 to 1.",
+        appearance.set_part_color, describe=_inspect,
+        part_id={"type": "string"},
+        color={"anyOf": [
+            {"type": "string", "pattern": "^#?[0-9a-fA-F]{6}$"},
+            {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1},
+             "minItems": 3, "maxItems": 3},
+        ]},
+    )
+    _register_document_tool(
+        server, window, dispatch, "appearance/reset_part_color",
+        "Remove a part colour override and restore its source colour in one undoable edit.",
+        appearance.reset_part_color, describe=_inspect,
+        part_id={"type": "string"},
+    )
     server.register_tool(Tool(
         "feature/set_extrusion_depth",
         "Set the depth of an existing blind or symmetric extrusion in mm. Returns the model and any rebuild errors.",

@@ -89,6 +89,15 @@ constraints. Angles are measured between the directed edges in degrees.
 Use `sketch/set_angle` with the returned constraint ID. FreeShape solves the
 sketch and checks the downstream rebuild before committing the edit.
 
+## Part colours
+
+Use `appearance/inspect` to read each part's current RGB colour and any face
+colours carried by an imported STEP file. Use `appearance/set_part_color` with
+a part ID and an `#RRGGBB` value to set a persistent, undoable colour. Use
+`appearance/reset_part_color` to remove that override and restore the source
+colour. FreeShape displays these colours in its viewport; STL exports remain
+monochrome.
+
 ## Solid edges
 
 Use `geometry/list_edges` to select edges on a single solid. It returns
